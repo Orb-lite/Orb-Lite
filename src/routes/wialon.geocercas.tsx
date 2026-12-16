@@ -23,7 +23,7 @@ import {
   wialonDeleteGeofence,
   wialonGeofences,
 } from "@/lib/wialon.functions";
-import { clientFetchGeofences } from "@/lib/wialon-client-api";
+import { fetchReliableGeofences } from "@/lib/wialon-client-api";
 import { useWialonUnitsData } from "@/hooks/useWialonUnits";
 import type { WialonSession } from "@/lib/wialon-session";
 
@@ -74,16 +74,13 @@ function GeocercasView({ session }: { session: WialonSession }) {
 
   const query = useQuery({
     queryKey: ["wialon-geofences", session.sid, session.host],
-    queryFn: async () => {
-      try {
-        const res = await fetchGeofences({ data: { host: session.host, sid: session.sid } });
-        if (res?.zones && res.zones.length > 0) return res;
-      } catch (err) {
-        console.warn("[Geocercas] Server fetchGeofences falló, probando cliente directo:", err);
-      }
-      return await clientFetchGeofences(session.host, session.sid);
-    },
+    queryFn: () =>
+      fetchReliableGeofences({
+        session,
+        fetchGeofencesServerFn: fetchGeofences,
+      }),
     refetchInterval: 60000,
+    retry: false,
   });
 
   const allZones = query.data?.zones ?? [];
@@ -105,16 +102,18 @@ function GeocercasView({ session }: { session: WialonSession }) {
 
   const mapGeofences: MapGeofence[] = visibleZones.map((zone: any) => {
     const rawPoints = Array.isArray(zone.points) ? zone.points : [];
-    const formattedPoints: Array<{ lat: number; lon: number; radius: number }> = rawPoints.map((pt: any) => {
-      if (Array.isArray(pt)) {
-        return { lat: pt[0], lon: pt[1], radius: zone.radius || 100 };
-      }
-      return {
-        lat: pt.lat ?? pt.y ?? 20.6736,
-        lon: pt.lon ?? pt.x ?? -103.344,
-        radius: pt.radius ?? pt.r ?? zone.radius ?? 100,
-      };
-    });
+    const formattedPoints: Array<{ lat: number; lon: number; radius: number }> = rawPoints.map(
+      (pt: any) => {
+        if (Array.isArray(pt)) {
+          return { lat: pt[0], lon: pt[1], radius: zone.radius || 100 };
+        }
+        return {
+          lat: pt.lat ?? pt.y ?? 20.6736,
+          lon: pt.lon ?? pt.x ?? -103.344,
+          radius: pt.radius ?? pt.r ?? zone.radius ?? 100,
+        };
+      },
+    );
     return {
       id: zone.id,
       name: zone.name,
@@ -510,7 +509,12 @@ function GeocercasView({ session }: { session: WialonSession }) {
               const rawPoints = Array.isArray(zone.points) ? zone.points : [];
               const firstPt: any = rawPoints[0];
               const radius = isCircle
-                ? Math.round(zone.radius ?? (firstPt && typeof firstPt === "object" ? firstPt.radius ?? firstPt.r : 100))
+                ? Math.round(
+                    zone.radius ??
+                      (firstPt && typeof firstPt === "object"
+                        ? (firstPt.radius ?? firstPt.r)
+                        : 100),
+                  )
                 : null;
               const isDeleting = deletingId === zone.id;
 

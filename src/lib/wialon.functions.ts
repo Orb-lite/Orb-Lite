@@ -398,6 +398,7 @@ export const wialonUnits = createServerFn({ method: "POST" })
             data.sid,
           );
         } catch (flagsErr: any) {
+          if (isSessionExpired(flagsErr)) throw flagsErr;
           // Si falló por permisos (Error 7 Access Denied en subcuentas al pedir facturación 4 o IMEI 256)
           // Reintentar con flags esenciales (1 = nombre/icono + 1024 = posición GPS completa en tiempo real)
           try {
@@ -1134,7 +1135,10 @@ export const wialonGeofences = createServerFn({ method: "POST" })
         );
         results.push({ status: "fulfilled", value });
       } catch (reason) {
-        console.error("[geocercas] search_items", spec.propType ?? "direct", reason);
+        if (isSessionExpired(reason)) {
+          throw reason;
+        }
+        console.warn("[geocercas] search_items", spec.propType ?? "direct", reason);
         results.push({ status: "rejected", reason });
       }
     }
@@ -2033,42 +2037,86 @@ export const wialonReportData = createServerFn({ method: "POST" })
 export const wialonReportTemplates = createServerFn({ method: "POST" })
   .validator((input: unknown) => sessionSchema.parse(input))
   .handler(async ({ data }) => {
-    const res = await wialonCall<{
-      items?: Array<{
-        id: number;
-        nm?: string;
-        rep?: Record<string, { id: number; n?: string; ct?: string }>;
-      }>;
-    }>(
-      data.host as WialonHost,
-      "core/search_items",
-      {
-        spec: {
-          itemsType: "avl_resource",
-          propName: "sys_name",
-          propValueMask: "*",
-          sortType: "sys_name",
-        },
-        force: 1,
-        flags: 1 + 8192,
-        from: 0,
-        to: 200,
-      },
-      data.sid,
-    );
+    const host = data.host as WialonHost;
+    type ResourceItem = {
+      id: number;
+      nm?: string;
+      rep?:
+        | Record<string, { id: number; n?: string; ct?: string }>
+        | Array<{ id: number; n?: string; ct?: string }>
+        | null;
+    };
 
-    const templates = (res.items ?? []).flatMap((resource) =>
-      Object.values(resource.rep ?? {}).map((tpl) => ({
-        resourceId: resource.id,
-        resourceName: resource.nm ?? `Recurso ${resource.id}`,
-        templateId: tpl.id,
-        name: tpl.n ?? `Reporte ${tpl.id}`,
-        objectType: tpl.ct ?? "avl_unit",
-      })),
-    );
+    const searchResources = async (propName: string) =>
+      wialonCall<{ items?: ResourceItem[] }>(
+        host,
+        "core/search_items",
+        {
+          spec: {
+            itemsType: "avl_resource",
+            propName,
+            propValueMask: "*",
+            sortType: "sys_name",
+          },
+          force: 1,
+          flags: 1 + 256 + 8192,
+          from: 0,
+          to: 200,
+        },
+        data.sid,
+      );
+
+    let items: ResourceItem[] = [];
+    try {
+      const primary = await searchResources("sys_name");
+      items = primary.items ?? [];
+    } catch {
+      items = [];
+    }
+
+    if (items.every((r) => !r.rep || Object.keys(r.rep).length === 0)) {
+      try {
+        const fallback = await searchResources("reporttemplates");
+        if (fallback.items && fallback.items.length > 0) {
+          items = fallback.items;
+        }
+      } catch {
+        // continuar con el resultado primario
+      }
+    }
+
+    const seen = new Set<string>();
+    const templates: Array<{
+      resourceId: number;
+      resourceName: string;
+      templateId: number;
+      name: string;
+      objectType: string;
+    }> = [];
+
+    for (const resource of items) {
+      const rawRep = resource.rep;
+      const list = Array.isArray(rawRep) ? rawRep : Object.values(rawRep ?? {});
+      for (const tpl of list) {
+        if (!tpl || typeof tpl.id !== "number") continue;
+        const objectType = tpl.ct || "avl_unit";
+        const key = `${resource.id}:${tpl.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        templates.push({
+          resourceId: resource.id,
+          resourceName: resource.nm ?? `Recurso ${resource.id}`,
+          templateId: tpl.id,
+          name: tpl.n ?? `Reporte ${tpl.id}`,
+          objectType,
+        });
+      }
+    }
 
     return {
-      templates: templates.filter((tpl) => tpl.objectType === "avl_unit"),
+      templates: templates.filter(
+        (tpl) => !tpl.objectType || tpl.objectType === "avl_unit" || tpl.objectType === "avl_unit_group",
+      ),
     };
   });
 

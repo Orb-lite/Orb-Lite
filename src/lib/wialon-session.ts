@@ -65,6 +65,15 @@ export function writeSession(session: WialonSession | null) {
 export const getStoredWialonSession = readSession;
 export const setStoredWialonSession = writeSession;
 
+export function isWialonSessionExpiredError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof err === "object" && err !== null && "code" in err) {
+    if (Number((err as { code?: unknown }).code) === 1) return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return /sesi[oó]n\s+inv[aá]lida|expirada|invalid\s+session/i.test(msg);
+}
+
 /** Devuelve la sesión activa; `undefined` mientras hidrata. */
 export function useWialonSession(): WialonSession | null | undefined {
   const [session, setSession] = React.useState<WialonSession | null | undefined>(undefined);

@@ -19,6 +19,7 @@ import {
 import { UsuariosDemoSection } from "@/components/crm-demo-users";
 import { SolicitudesDemoSection } from "@/components/crm-demo-requests";
 import { CrmTelemetryTab } from "@/components/crm-telemetry-tab";
+import { CrmEmailSchedulerTab } from "@/components/crm-email-scheduler-tab";
 
 import {
   SolicitudCard,
@@ -68,6 +69,7 @@ function CrmPage() {
     | "usuarios-demo"
     | "solicitudes-demo"
     | "telemetria-swarm"
+    | "correos-programados"
   >("solicitudes");
 
   const PAGE_SIZE = 10;
@@ -81,7 +83,9 @@ function CrmPage() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("solicitudes")
-        .select("id, order_id, customer_number, full_name, phone, email, items, shipping_label, wants_invoice, billing, total, status, notes, created_at")
+        .select(
+          "id, order_id, customer_number, full_name, phone, email, items, shipping_label, wants_invoice, billing, total, status, notes, created_at",
+        )
         .order("created_at", { ascending: false })
         .limit(300);
       if (!error && data) {
@@ -208,6 +212,13 @@ function CrmPage() {
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
             Swarm APIs (Wialon)
           </Button>
+          <Button
+            size="sm"
+            variant={tab === "correos-programados" ? "default" : "ghost"}
+            onClick={() => setTab("correos-programados")}
+          >
+            Correos y Reportes
+          </Button>
         </div>
 
         {tab === "solicitudes" ? (
@@ -311,6 +322,8 @@ function CrmPage() {
           <UsuariosDemoSection />
         ) : tab === "telemetria-swarm" ? (
           <CrmTelemetryTab />
+        ) : tab === "correos-programados" ? (
+          <CrmEmailSchedulerTab />
         ) : (
           <RegistrarClienteSection />
         )}

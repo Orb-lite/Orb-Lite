@@ -285,6 +285,16 @@ export function ReportChart({ session }: { session: WialonSession }) {
               </option>
             ))}
           </select>
+          {templatesQuery.isError ? (
+            <p className="mt-1 text-xs text-destructive">
+              No se pudieron cargar las plantillas del perfil Wialon.
+            </p>
+          ) : !templatesQuery.isLoading && templates.length === 0 ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Tu perfil no tiene plantillas de reporte personalizadas; puedes exportar posiciones y
+              sensores o usar reportes programados.
+            </p>
+          ) : null}
         </div>
 
         <div className="flex items-end gap-2">

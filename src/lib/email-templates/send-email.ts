@@ -1,31 +1,46 @@
 import * as React from "react";
 import { render } from "@react-email/render";
 import { TEMPLATES } from "./registry";
+import { sendViaGmailApi, type GmailAttachment } from "@/lib/gmail.server";
 
 const SITE_NAME = "ORB-LITE";
-const DEFAULT_FROM = process.env.RESEND_FROM || process.env.EMAIL_FROM || `${SITE_NAME} <ventas@orb-lite.com>`;
+const DEFAULT_FROM =
+  process.env["RESEND_FROM"] || process.env["EMAIL_FROM"] || `${SITE_NAME} <ventas@orb-lite.com>`;
+
+function encodeBytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
 
 export type SendTemplateEmailResult =
-  | { sent: true; id?: string }
-  | { sent: false; reason: string };
+  | { sent: true; id?: string | undefined; provider?: "gmail" | "resend" | undefined }
+  | { sent: false; reason: string; unauthorized?: boolean | undefined };
 
 export interface SendTemplateEmailOptions {
-  templateData?: Record<string, any>;
+  templateData?: Record<string, unknown>;
   /** Clave de idempotencia para evitar duplicados en reintentos */
   idempotencyKey?: string;
   replyTo?: string;
+  /** Token OAuth de Gmail del usuario conectado para enviar vía Gmail API */
+  gmailAccessToken?: string | undefined;
+  /** Remitente explícito (ej. correo de la cuenta Google conectada) */
+  from?: string | undefined;
+  /** Adjuntos opcionales (soportado nativamente en Gmail API) */
+  attachments?: GmailAttachment[] | undefined;
+  /** Permite forzar el destinatario pasado por parámetro incluso si la plantilla define `to` */
+  forceRecipient?: boolean | undefined;
 }
 
 /**
- * Módulo de envío de correos con Resend (100% compatible con Vercel).
+ * Módulo de envío de correos de ORB-LITE.
  *
- * Utiliza la API HTTP oficial de Resend (https://api.resend.com/emails)
- * mediante `fetch`, garantizando máxima velocidad, sin dependencias pesadas
- * y compatibilidad nativa con Serverless / Edge en Vercel.
- *
- * Variables de entorno requeridas en Vercel:
- * - RESEND_API_KEY: Tu clave API de Resend (empieza con "re_...")
- * - EMAIL_FROM o RESEND_FROM: Remitente verificado en Resend (ej: "ORB-LITE <ventas@orb-lite.com>" o "onboarding@resend.dev")
+ * Prioridad:
+ * 1. Gmail API (`options.gmailAccessToken`) usando `https://gmail.googleapis.com/gmail/v1/users/me/messages/send`
+ * 2. Resend (`RESEND_API_KEY`) para tareas automáticas en segundo plano si no hay token de Gmail
  */
 export async function sendTemplateEmail(
   templateName: string,
@@ -35,11 +50,11 @@ export async function sendTemplateEmail(
   const template = TEMPLATES[templateName];
   if (!template) {
     throw new Error(
-      `Template \x27${templateName}\x27 no encontrado. Disponibles: ${Object.keys(TEMPLATES).join(", ")}`,
+      `Template '${templateName}' no encontrado. Disponibles: ${Object.keys(TEMPLATES).join(", ")}`,
     );
   }
 
-  const recipient = template.to || to;
+  const recipient = options.forceRecipient ? to || template.to : template.to || to;
   if (!recipient) {
     throw new Error("El destinatario es obligatorio (la plantilla no define un destinatario fijo)");
   }
@@ -51,9 +66,33 @@ export async function sendTemplateEmail(
   const subject =
     typeof template.subject === "function" ? template.subject(templateData) : template.subject;
 
-  const fromAddress = process.env.RESEND_FROM || process.env.EMAIL_FROM || DEFAULT_FROM;
-  const resendApiKey = process.env.RESEND_API_KEY;
+  const fromAddress =
+    options.from || process.env["RESEND_FROM"] || process.env["EMAIL_FROM"] || DEFAULT_FROM;
 
+  if (options.gmailAccessToken) {
+    const gmailRes = await sendViaGmailApi({
+      accessToken: options.gmailAccessToken,
+      from: fromAddress,
+      to: recipient,
+      subject,
+      html,
+      text,
+      replyTo: options.replyTo,
+      attachments: options.attachments,
+    });
+    if (gmailRes.sent) {
+      console.log(`[Gmail API] Correo enviado a ${recipient} (ID: ${gmailRes.id})`);
+      return { sent: true, id: gmailRes.id, provider: "gmail" };
+    }
+    console.error("[Gmail API] Error al enviar correo:", gmailRes.reason);
+    return {
+      sent: false,
+      reason: gmailRes.reason,
+      ...(gmailRes.unauthorized ? { unauthorized: true } : {}),
+    };
+  }
+
+  const resendApiKey = process.env["RESEND_API_KEY"];
   if (resendApiKey) {
     try {
       const response = await fetch("https://api.resend.com/emails", {
@@ -70,10 +109,25 @@ export async function sendTemplateEmail(
           html,
           text,
           ...(options.replyTo ? { reply_to: options.replyTo } : {}),
+          ...(options.attachments?.length
+            ? {
+                attachments: options.attachments.map((a) => ({
+                  filename: a.filename,
+                  content:
+                    typeof a.content === "string"
+                      ? encodeBytesToBase64(new TextEncoder().encode(a.content))
+                      : encodeBytesToBase64(a.content),
+                })),
+              }
+            : {}),
         }),
       });
 
-      const data = await response.json();
+      const data = (await response.json()) as {
+        id?: string;
+        message?: string;
+        error?: { message?: string };
+      };
       if (!response.ok) {
         console.error("[Resend] Error al enviar correo:", data);
         return {
@@ -83,17 +137,21 @@ export async function sendTemplateEmail(
       }
 
       console.log(`[Resend] Correo enviado exitosamente a: ${recipient} (ID: ${data.id})`);
-      return { sent: true, id: data.id };
-    } catch (err: any) {
+      return { sent: true, id: data.id, provider: "resend" };
+    } catch (err: unknown) {
       console.error("[Resend] Excepción al llamar a Resend API:", err);
-      return { sent: false, reason: err.message };
+      return {
+        sent: false,
+        reason: err instanceof Error ? err.message : "Error de red con Resend",
+      };
     }
   }
 
-  // Si no se ha configurado RESEND_API_KEY en Vercel, mostrar aviso y registrar
   console.warn(
-    "[Resend] ⚠️ RESEND_API_KEY no está configurada en las variables de entorno de Vercel.",
+    "[Email] ⚠️ Sin sesión de Gmail API ni RESEND_API_KEY configurada para envío automático.",
   );
-  console.log(`[Resend] Simulación: correo no enviado a ${recipient} | Asunto: \x22${subject}\x22`);
-  return { sent: true };
+  return {
+    sent: false,
+    reason: "Conecta Gmail API o configura RESEND_API_KEY en el servidor para enviar correos.",
+  };
 }

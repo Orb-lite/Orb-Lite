@@ -2,8 +2,12 @@ import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { wialonUnits, type WialonUnit } from "@/lib/wialon.functions";
-import { clientFetchUnits } from "@/lib/wialon-client-api";
-import { writeSession, type WialonSession } from "@/lib/wialon-session";
+import { clientFetchUnits, refreshOrClearExpiredWialonSession } from "@/lib/wialon-client-api";
+import {
+  isWialonSessionExpiredError,
+  writeSession,
+  type WialonSession,
+} from "@/lib/wialon-session";
 
 const SELECTED_UNIT_KEY = "orblite.selected_unit_id";
 
@@ -25,7 +29,7 @@ export function useWialonUnitsData(session: WialonSession | null | undefined) {
     queryFn: async (): Promise<WialonUnit[]> => {
       if (!session?.sid || !session?.host) return [];
 
-      // 1. Intentar por función de servidor / Cloudflare Worker
+      // 1. Intentar por función de servidor
       try {
         const res = await fetchUnitsServer({ data: { host: session.host, sid: session.sid } });
         if (res?.units && res.units.length > 0) {
@@ -35,6 +39,14 @@ export function useWialonUnitsData(session: WialonSession | null | undefined) {
           return res.units;
         }
       } catch (serverErr) {
+        if (isWialonSessionExpiredError(serverErr)) {
+          const renewed = await refreshOrClearExpiredWialonSession(session);
+          if (!renewed) return [];
+          const retryRes = await fetchUnitsServer({
+            data: { host: renewed.host, sid: renewed.sid },
+          }).catch(() => null);
+          return retryRes?.units ?? [];
+        }
         console.warn("[useWialonUnitsData] Error en servidor, usando cliente directo:", serverErr);
       }
 
@@ -48,6 +60,10 @@ export function useWialonUnitsData(session: WialonSession | null | undefined) {
           return clientRes.units;
         }
       } catch (clientErr) {
+        if (isWialonSessionExpiredError(clientErr)) {
+          await refreshOrClearExpiredWialonSession(session);
+          return [];
+        }
         console.warn("[useWialonUnitsData] Error en cliente directo:", clientErr);
       }
 

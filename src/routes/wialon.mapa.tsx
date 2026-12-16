@@ -15,7 +15,7 @@ import { WialonGuard } from "@/components/wialon-guard";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { getUserRoutes, wialonGeofences } from "@/lib/wialon.functions";
-import { clientFetchGeofences } from "@/lib/wialon-client-api";
+import { fetchReliableGeofences } from "@/lib/wialon-client-api";
 import { writeSession, type WialonSession } from "@/lib/wialon-session";
 import { matchesUnitSearch, selectAllState, useHiddenUnits } from "@/lib/wialon-visibility";
 import { useWialonUnitsData } from "@/hooks/useWialonUnits";
@@ -27,9 +27,15 @@ export const Route = createFileRoute("/wialon/mapa")({
   head: () => ({
     meta: [
       { title: "Mapa en vivo | Plataforma ORB-LITE" },
-      { name: "description", content: "Ubicación en tiempo real de tus unidades GPS, geocercas y rutas." },
+      {
+        name: "description",
+        content: "Ubicación en tiempo real de tus unidades GPS, geocercas y rutas.",
+      },
       { property: "og:title", content: "Mapa en vivo | Plataforma ORB-LITE" },
-      { property: "og:description", content: "Ubicación en tiempo real de tus unidades GPS, geocercas y rutas." },
+      {
+        property: "og:description",
+        content: "Ubicación en tiempo real de tus unidades GPS, geocercas y rutas.",
+      },
       { name: "robots", content: "noindex" },
     ],
   }),
@@ -49,22 +55,25 @@ function MapaView({ session }: { session: WialonSession }) {
   const [selectedRouteIds, setSelectedRouteIds] = React.useState<string[] | null>(null);
 
   const { hidden, setVisible } = useHiddenUnits(session);
-  const { units, isLoading: unitsLoading, isFetching: unitsFetching, isError: unitsError, error: unitsErrorObj, refetch: refetchUnits } =
-    useWialonUnitsData(session);
+  const {
+    units,
+    isLoading: unitsLoading,
+    isFetching: unitsFetching,
+    isError: unitsError,
+    error: unitsErrorObj,
+    refetch: refetchUnits,
+  } = useWialonUnitsData(session);
 
   // Consulta de geocercas
   const geofencesQuery = useQuery({
     queryKey: ["wialon-geofences", session.sid, session.host],
-    queryFn: async () => {
-      try {
-        const res = await fetchGeofences({ data: { host: session.host, sid: session.sid } });
-        if (res?.zones && res.zones.length > 0) return res;
-      } catch (err) {
-        console.warn("[MapaView] fetchGeofences server falló, probando cliente directo:", err);
-      }
-      return await clientFetchGeofences(session.host, session.sid);
-    },
+    queryFn: () =>
+      fetchReliableGeofences({
+        session,
+        fetchGeofencesServerFn: fetchGeofences,
+      }),
     refetchInterval: 60000,
+    retry: false,
   });
 
   // Consulta de rutas creadas y vinculadas a la cuenta
@@ -98,9 +107,10 @@ function MapaView({ session }: { session: WialonSession }) {
   const selectedKeys = selectedGeofenceKeys ?? geofences.map(keyForGeofence);
   const activeGeofences = geofences.filter((f) => selectedKeys.includes(keyForGeofence(f)));
 
-  const activeRoutes = selectedRouteIds == null
-    ? userRoutes
-    : userRoutes.filter((r: any) => selectedRouteIds.includes(String(r.id)));
+  const activeRoutes =
+    selectedRouteIds == null
+      ? userRoutes
+      : userRoutes.filter((r: any) => selectedRouteIds.includes(String(r.id)));
 
   const visibleUnits = React.useMemo(() => units.filter((u) => !hidden.has(u.id)), [units, hidden]);
   const filteredUnits = React.useMemo(
@@ -114,22 +124,29 @@ function MapaView({ session }: { session: WialonSession }) {
   const activeMapGeofences: MapGeofence[] = React.useMemo(() => {
     return activeGeofences.map((zone: any) => {
       const rawPoints = Array.isArray(zone.points) ? zone.points : [];
-      let formattedPoints: Array<{ lat: number; lon: number; radius: number }> = rawPoints.map((pt: any) => {
-        if (Array.isArray(pt)) {
-          return { lat: pt[0], lon: pt[1], radius: zone.radius || 100 };
-        }
-        return {
-          lat: pt.lat ?? pt.y ?? (zone.center ? zone.center[0] : 20.6736),
-          lon: pt.lon ?? pt.x ?? (zone.center ? zone.center[1] : -103.344),
-          radius: pt.radius ?? pt.r ?? zone.radius ?? 100,
-        };
-      });
+      let formattedPoints: Array<{ lat: number; lon: number; radius: number }> = rawPoints.map(
+        (pt: any) => {
+          if (Array.isArray(pt)) {
+            return { lat: pt[0], lon: pt[1], radius: zone.radius || 100 };
+          }
+          return {
+            lat: pt.lat ?? pt.y ?? (zone.center ? zone.center[0] : 20.6736),
+            lon: pt.lon ?? pt.x ?? (zone.center ? zone.center[1] : -103.344),
+            radius: pt.radius ?? pt.r ?? zone.radius ?? 100,
+          };
+        },
+      );
 
       if (formattedPoints.length === 0) {
         if (zone.type === 3 || zone.radius) {
           const c = zone.center ?? [20.6736, -103.344];
           formattedPoints = [{ lat: c[0], lon: c[1], radius: zone.radius ?? 100 }];
-        } else if (zone.min_y != null && zone.min_x != null && zone.max_y != null && zone.max_x != null) {
+        } else if (
+          zone.min_y != null &&
+          zone.min_x != null &&
+          zone.max_y != null &&
+          zone.max_x != null
+        ) {
           formattedPoints = [
             { lat: zone.min_y, lon: zone.min_x, radius: 0 },
             { lat: zone.min_y, lon: zone.max_x, radius: 0 },
@@ -277,7 +294,9 @@ function MapaView({ session }: { session: WialonSession }) {
               <div className="mt-3 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs space-y-2">
                 <p className="font-semibold text-destructive">Error al sincronizar unidades</p>
                 <p className="text-[11px] text-muted-foreground">
-                  {unitsErrorObj instanceof Error ? unitsErrorObj.message : "Reintenta la conexión satelital."}
+                  {unitsErrorObj instanceof Error
+                    ? unitsErrorObj.message
+                    : "Reintenta la conexión satelital."}
                 </p>
                 <button
                   type="button"
@@ -296,7 +315,9 @@ function MapaView({ session }: { session: WialonSession }) {
                   <li
                     key={unit.id}
                     className={`flex items-start gap-2.5 rounded-lg border p-2 transition-colors ${
-                      focusId === unit.id ? "border-primary bg-primary/5" : "border-border/60 hover:bg-muted/40"
+                      focusId === unit.id
+                        ? "border-primary bg-primary/5"
+                        : "border-border/60 hover:bg-muted/40"
                     } ${isVisible ? "" : "opacity-60"}`}
                   >
                     <Checkbox
@@ -330,7 +351,9 @@ function MapaView({ session }: { session: WialonSession }) {
               })}
               {!unitsLoading && filteredUnits.length === 0 && (
                 <li className="py-4 text-center text-xs text-muted-foreground">
-                  {units.length === 0 ? "No hay unidades satelitales en esta cuenta." : "Ninguna unidad coincide con el filtro."}
+                  {units.length === 0
+                    ? "No hay unidades satelitales en esta cuenta."
+                    : "Ninguna unidad coincide con el filtro."}
                 </li>
               )}
             </ul>
@@ -402,9 +425,12 @@ function MapaView({ session }: { session: WialonSession }) {
                         style={{ backgroundColor: fence.color || "#92d700" }}
                       />
                       <div className="min-w-0 flex-1">
-                        <span className="block truncate font-bold text-foreground">{fence.name}</span>
+                        <span className="block truncate font-bold text-foreground">
+                          {fence.name}
+                        </span>
                         <span className="block truncate text-[10px] text-muted-foreground">
-                          {fence.resource || "Recurso Wialon"} · {fence.type === 3 ? "Círculo" : "Polígono"}
+                          {fence.resource || "Recurso Wialon"} ·{" "}
+                          {fence.type === 3 ? "Círculo" : "Polígono"}
                         </span>
                       </div>
                     </li>
@@ -437,7 +463,9 @@ function MapaView({ session }: { session: WialonSession }) {
                   }
                   disabled={userRoutes.length === 0}
                   onCheckedChange={(checked) =>
-                    setSelectedRouteIds(checked === true ? userRoutes.map((r: any) => String(r.id)) : [])
+                    setSelectedRouteIds(
+                      checked === true ? userRoutes.map((r: any) => String(r.id)) : [],
+                    )
                   }
                   aria-label="Activar todas las rutas"
                 />
@@ -460,7 +488,8 @@ function MapaView({ session }: { session: WialonSession }) {
               {userRoutes
                 .filter((r: any) => r.name.toLowerCase().includes(routeSearch.toLowerCase()))
                 .map((route: any) => {
-                  const isChecked = selectedRouteIds == null || selectedRouteIds.includes(String(route.id));
+                  const isChecked =
+                    selectedRouteIds == null || selectedRouteIds.includes(String(route.id));
                   return (
                     <li
                       key={String(route.id)}
@@ -470,7 +499,9 @@ function MapaView({ session }: { session: WialonSession }) {
                         checked={isChecked}
                         onCheckedChange={(checked) =>
                           setSelectedRouteIds((current) => {
-                            const next = new Set(current ?? userRoutes.map((r: any) => String(r.id)));
+                            const next = new Set(
+                              current ?? userRoutes.map((r: any) => String(r.id)),
+                            );
                             const idStr = String(route.id);
                             if (checked === true) next.add(idStr);
                             else next.delete(idStr);
@@ -481,7 +512,9 @@ function MapaView({ session }: { session: WialonSession }) {
                       />
                       <span className="size-3 shrink-0 rounded-full bg-primary" />
                       <div className="min-w-0 flex-1">
-                        <span className="block truncate font-bold text-foreground">{route.name}</span>
+                        <span className="block truncate font-bold text-foreground">
+                          {route.name}
+                        </span>
                         <span className="block truncate text-[10px] text-muted-foreground">
                           {route.origin ? `Desde: ${route.origin}` : "Ruta planificada"}
                           {route.routeStops?.length ? ` · ${route.routeStops.length} paradas` : ""}

@@ -1,6 +1,10 @@
 import type { WialonHost } from "./wialon.server";
 import type { WialonMessage, WialonUnit, StoredUserRoute } from "./wialon.functions";
-import type { WialonSession } from "./wialon-session";
+import {
+  isWialonSessionExpiredError,
+  writeSession,
+  type WialonSession,
+} from "./wialon-session";
 
 export const WIALON_BASES: Record<WialonHost, string> = {
   lite: "https://hst-api.wialon.us",
@@ -94,6 +98,10 @@ export async function clientFetchUnits(
       const url = `${base}/wialon/ajax.html?svc=core/search_items&params=${params}&sid=${sid}`;
       const data = await jsonpRequest<any>(url, 7000);
 
+      if (data?.error === 1) {
+        throw new Error("Sesión inválida o expirada. Vuelve a iniciar sesión.");
+      }
+
       if (data?.items && Array.isArray(data.items) && data.items.length > 0) {
         const now = Math.floor(Date.now() / 1000);
         const units: WialonUnit[] = data.items.map((item: any) => {
@@ -161,6 +169,10 @@ export async function clientFetchGeofences(
       );
       const url = `${base}/wialon/ajax.html?svc=core/search_items&params=${params}&sid=${sid}`;
       const data = await jsonpRequest<any>(url, 8000);
+
+      if (data?.error === 1) {
+        throw new Error("Sesión inválida o expirada. Vuelve a iniciar sesión.");
+      }
 
       if (data?.items && Array.isArray(data.items)) {
         const resources: Array<{ id: number; name: string }> = [];
@@ -422,8 +434,50 @@ export async function clientFetchVideoSettings(
   }
 }
 
+let refreshInFlight: Promise<WialonSession | null> | null = null;
+
 /**
- * Consulta resiliente de unidades con fallback inmediato cliente/JSONP
+ * Si la sesión Wialon expiró (`error 1`), intenta renovarla silenciosamente usando el token respaldado;
+ * si no hay token válido, limpia la sesión expirada para evitar ciclos de errores repetidos.
+ */
+export async function refreshOrClearExpiredWialonSession(
+  session: WialonSession,
+): Promise<WialonSession | null> {
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    const token =
+      session.token ||
+      (typeof window !== "undefined" ? window.localStorage.getItem("wialon_token") : null);
+
+    if (token) {
+      for (const { host: h, base } of getHostList(session.host)) {
+        try {
+          const params = encodeURIComponent(JSON.stringify({ token, fl: 1 }));
+          const url = `${base}/wialon/ajax.html?svc=token/login&params=${params}`;
+          const loginRes = await jsonpRequest<{ eid?: string; error?: number }>(url, 6000);
+          if (loginRes?.eid && !loginRes.error) {
+            const renewed: WialonSession = { ...session, host: h, sid: loginRes.eid, token };
+            writeSession(renewed);
+            return renewed;
+          }
+        } catch {
+          // probar siguiente host o cerrar sesión
+        }
+      }
+    }
+
+    writeSession(null);
+    return null;
+  })().finally(() => {
+    refreshInFlight = null;
+  });
+
+  return refreshInFlight;
+}
+
+/**
+ * Consulta resiliente de unidades con recuperación automática de sesión o fallback JSONP
  */
 export async function fetchReliableUnits({
   session,
@@ -446,6 +500,17 @@ export async function fetchReliableUnits({
       return res;
     }
   } catch (err) {
+    if (isWialonSessionExpiredError(err)) {
+      const renewed = await refreshOrClearExpiredWialonSession(session);
+      if (!renewed) return { units: [] };
+      try {
+        return await fetchUnitsServerFn({
+          data: { host: renewed.host, sid: renewed.sid, userId: renewed.userId },
+        });
+      } catch {
+        return { units: [] };
+      }
+    }
     console.warn("[fetchReliableUnits] Server function falló, intentando JSONP directo:", err);
   }
 
@@ -456,7 +521,14 @@ export async function fetchReliableUnits({
       return { units: clientRes.units };
     }
   } catch (clientErr) {
-    console.error("[fetchReliableUnits] Fallback directo JSONP falló:", clientErr);
+    if (isWialonSessionExpiredError(clientErr)) {
+      const renewed = await refreshOrClearExpiredWialonSession(session);
+      if (!renewed) return { units: [] };
+      const retryRes = await clientFetchUnits(renewed.host, renewed.sid).catch(() => null);
+      if (retryRes?.units) return { units: retryRes.units };
+      return { units: [] };
+    }
+    console.warn("[fetchReliableUnits] Fallback directo JSONP falló:", clientErr);
   }
 
   return { units: [] };
@@ -493,7 +565,7 @@ export async function fetchReliableUserRoutes({
 }
 
 /**
- * Consulta resiliente de geocercas y rutas Wialon
+ * Consulta resiliente de geocercas y rutas Wialon con renovación automática o cierre limpio si expiró
  */
 export async function fetchReliableGeofences({
   session,
@@ -515,6 +587,17 @@ export async function fetchReliableGeofences({
       return res;
     }
   } catch (err) {
+    if (isWialonSessionExpiredError(err)) {
+      const renewed = await refreshOrClearExpiredWialonSession(session);
+      if (!renewed) return { zones: [], resources: [] };
+      try {
+        return await fetchGeofencesServerFn({
+          data: { host: renewed.host, sid: renewed.sid },
+        });
+      } catch {
+        return { zones: [], resources: [] };
+      }
+    }
     console.warn("[fetchReliableGeofences] Server function falló, probando JSONP:", err);
   }
 
@@ -524,7 +607,14 @@ export async function fetchReliableGeofences({
       return { zones: clientRes.zones, resources: clientRes.resources };
     }
   } catch (clientErr) {
-    console.error("[fetchReliableGeofences] Fallback JSONP falló:", clientErr);
+    if (isWialonSessionExpiredError(clientErr)) {
+      const renewed = await refreshOrClearExpiredWialonSession(session);
+      if (!renewed) return { zones: [], resources: [] };
+      const retryRes = await clientFetchGeofences(renewed.host, renewed.sid).catch(() => null);
+      if (retryRes) return { zones: retryRes.zones, resources: retryRes.resources };
+      return { zones: [], resources: [] };
+    }
+    console.warn("[fetchReliableGeofences] Fallback JSONP falló:", clientErr);
   }
 
   return { zones: [], resources: [] };

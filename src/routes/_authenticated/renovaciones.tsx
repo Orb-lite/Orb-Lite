@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { mxn } from "@/components/solicitud-card";
 import { supabase } from "@/integrations/supabase/client";
+import { RenewalGmailPanel } from "@/components/RenewalGmailPanel";
 
 export const Route = createFileRoute("/_authenticated/renovaciones")({
   head: () => ({
@@ -279,6 +280,8 @@ function RenovacionesPage() {
           <Stat label="Mensuales" value={String(monthly.length)} note="Corte cada mes" />
           <Stat label="Importe registrado" value={mxn(totalMonto)} note="Suma de renovaciones" />
         </section>
+
+        <RenewalGmailPanel />
 
         {showForm ? (
           <section className="space-y-4 rounded-xl border border-border bg-card p-5">

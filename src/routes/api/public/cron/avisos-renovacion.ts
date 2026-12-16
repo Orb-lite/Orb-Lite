@@ -1,14 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { sendTemplateEmail } from "@/lib/email-templates/send-email";
-
-const VENTAS = "ventas@orb-lite.com";
-const REMINDER_DAYS = [10, 5, 3, 1];
-
-function daysBetween(from: Date, to: Date) {
-  const a = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate());
-  const b = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate());
-  return Math.round((b - a) / 86_400_000);
-}
+import { evaluateRenewalNotice, isMissingTableError } from "@/lib/scheduled-emails.server";
 
 async function handle(request: Request) {
   const secret = process.env["CRON_RESUMEN_SECRET"] ?? process.env["CRON_SECRET"];
@@ -35,89 +27,93 @@ async function handle(request: Request) {
   const today = new Date();
   const sent: string[] = [];
   const skipped: string[] = [];
+  const failed: Array<{ target: string; noticeKey: string; reason: string }> = [];
 
   for (const row of data ?? []) {
-    const renewalDate = new Date(`${row.renewal_date}T00:00:00Z`);
-    const diff = daysBetween(today, renewalDate); // >0 faltan días, <0 atrasado
-    const overdue = -diff;
-
-    const base = {
-      customerName: row.customer_name,
-      customerNumber: row.customer_number,
-      variantName: row.variant_name,
-      platform: row.platform,
-      period: row.renewal_period,
-      renewalDate: row.renewal_date,
-      amount: Number(row.amount ?? 0),
-      unitName: row.unit_name,
-      imei: row.imei,
-      iccid: row.iccid,
-      simPhone: row.sim_phone,
-    };
-
-    let templateName: "aviso-renovacion" | "aviso-adeudo" | null = null;
-    let noticeKey = "";
-    let templateData: Record<string, unknown> = {};
-    let newStatus: string | null = null;
-
-    if (diff > 0 && REMINDER_DAYS.includes(diff)) {
-      templateName = "aviso-renovacion";
-      noticeKey = `prev-${row.renewal_date}-${diff}`;
-      templateData = { ...base, daysLeft: diff };
-    } else if (overdue >= 60) {
-      templateName = "aviso-adeudo";
-      noticeKey = `baja-${row.renewal_date}`;
-      templateData = { ...base, stage: "baja", daysOverdue: overdue };
-      newStatus = "baja";
-    } else if (overdue >= 30) {
-      templateName = "aviso-adeudo";
-      noticeKey = `segundo-mes-${row.renewal_date}`;
-      templateData = { ...base, stage: "segundo-mes", daysOverdue: overdue };
-      newStatus = "cancelacion";
-    } else if (overdue >= 20) {
-      templateName = "aviso-adeudo";
-      noticeKey = `bloqueo-${row.renewal_date}`;
-      templateData = { ...base, stage: "bloqueo", daysOverdue: overdue };
-      newStatus = "adeudo";
-    }
-
-    if (!templateName) continue;
-
-    const notices: string[] = Array.isArray(row.notices) ? (row.notices as string[]) : [];
-    if (notices.includes(noticeKey)) {
-      skipped.push(`${row.id}:${noticeKey}`);
+    const notice = evaluateRenewalNotice(row, today);
+    if (!notice) continue;
+    if (notice.alreadySent) {
+      skipped.push(`${row.id}:${notice.noticeKey}`);
       continue;
     }
 
-    const targets = [
-      { to: VENTAS, internal: true },
-      ...(row.customer_email ? [{ to: row.customer_email as string, internal: false }] : []),
-    ];
+    const templateData: Record<string, unknown> = {
+      customerName: notice.customerName,
+      customerNumber: notice.customerNumber,
+      variantName: notice.variantName,
+      platform: notice.platform,
+      period: notice.period,
+      renewalDate: notice.renewalDate,
+      amount: notice.amount,
+      unitName: notice.unitName,
+      imei: notice.imei,
+      iccid: notice.iccid,
+      simPhone: notice.simPhone,
+      ...(notice.daysLeft !== undefined ? { daysLeft: notice.daysLeft } : {}),
+      ...(notice.daysOverdue !== undefined ? { daysOverdue: notice.daysOverdue } : {}),
+      ...(notice.stage ? { stage: notice.stage } : {}),
+    };
 
-    for (const target of targets) {
+    let anySent = false;
+    for (const recipient of notice.recipients) {
+      const isInternal = recipient.toLowerCase() === "ventas@orb-lite.com";
       try {
-        await sendTemplateEmail(templateName, target.to, {
-          idempotencyKey: `${templateName}-${row.id}-${noticeKey}-${target.internal ? "ventas" : "cliente"}`,
-          templateData: { ...templateData, isInternal: target.internal },
+        const res = await sendTemplateEmail(notice.templateName, recipient, {
+          idempotencyKey: `${notice.templateName}-${row.id}-${notice.noticeKey}-${isInternal ? "ventas" : "cliente"}`,
+          forceRecipient: true,
+          templateData: { ...templateData, isInternal },
         });
-        sent.push(`${target.to}:${noticeKey}`);
+        if (res.sent) {
+          anySent = true;
+          sent.push(`${recipient}:${notice.noticeKey}`);
+        } else {
+          failed.push({ target: recipient, noticeKey: notice.noticeKey, reason: res.reason });
+        }
+
+        const { error: logErr } = await supabaseAdmin.from("email_dispatch_logs").insert({
+          category: "renovacion",
+          reference_id: row.id,
+          provider: res.sent ? (res.provider ?? "resend") : "none",
+          recipients: [recipient],
+          subject: notice.subject,
+          status: res.sent ? "sent" : "failed",
+          provider_message_id: res.sent ? (res.id ?? null) : null,
+          error_message: res.sent ? null : res.reason,
+        });
+        if (logErr && !isMissingTableError(logErr)) {
+          console.warn("[cron/avisos-renovacion] log error:", logErr.message);
+        }
       } catch (err) {
-        console.error("No se pudo enviar el aviso de renovación", err);
+        failed.push({
+          target: recipient,
+          noticeKey: notice.noticeKey,
+          reason: err instanceof Error ? err.message : "Error desconocido",
+        });
       }
     }
 
-    await supabaseAdmin
-      .from("renovaciones")
-      .update({
-        notices: [...notices, noticeKey],
-        ...(newStatus ? { status: newStatus } : {}),
-      })
-      .eq("id", row.id);
+    if (anySent) {
+      const prevNotices: string[] = Array.isArray(row.notices) ? row.notices : [];
+      const newStatus =
+        notice.stage === "baja"
+          ? "baja"
+          : notice.stage === "bloqueo" || notice.stage === "segundo-mes"
+            ? "adeudo"
+            : null;
+      await supabaseAdmin
+        .from("renovaciones")
+        .update({
+          notices: [...prevNotices, notice.noticeKey],
+          ...(newStatus ? { status: newStatus } : {}),
+        })
+        .eq("id", row.id);
+    }
   }
 
-  return new Response(JSON.stringify({ ok: true, sent, skipped, reviewed: (data ?? []).length }), {
-    headers: { "content-type": "application/json" },
-  });
+  return new Response(
+    JSON.stringify({ ok: true, sent, skipped, failed, reviewed: (data ?? []).length }),
+    { headers: { "content-type": "application/json" } },
+  );
 }
 
 export const Route = createFileRoute("/api/public/cron/avisos-renovacion")({

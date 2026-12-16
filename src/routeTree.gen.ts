@@ -46,7 +46,11 @@ import { Route as WialonUnidadesRouteImport } from './routes/wialon.unidades'
 import { Route as WialonUsuariosRouteImport } from './routes/wialon.usuarios'
 import { Route as WialonVideoRouteImport } from './routes/wialon.video'
 import { Route as ApiPublicCronAvisosRenovacionRouteImport } from './routes/api/public/cron/avisos-renovacion'
+import { Route as ApiPublicCronReportesProgramadosRouteImport } from './routes/api/public/cron/reportes-programados'
 import { Route as ApiPublicCronResumenPendientesRouteImport } from './routes/api/public/cron/resumen-pendientes'
+import { Route as ApiPublicGmailRenewalsRouteImport } from './routes/api/public/gmail/renewals'
+import { Route as ApiPublicGmailSendReportRouteImport } from './routes/api/public/gmail/send-report'
+import { Route as ApiPublicGmailSendTestSuiteRouteImport } from './routes/api/public/gmail/send-test-suite'
 import { Route as LovableEmailTransactionalPreviewRouteImport } from './routes/lovable/email/transactional/preview'
 
 const IndexRoute = IndexRouteImport.update({
@@ -235,10 +239,33 @@ const ApiPublicCronAvisosRenovacionRoute =
     path: '/api/public/cron/avisos-renovacion',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicCronReportesProgramadosRoute =
+  ApiPublicCronReportesProgramadosRouteImport.update({
+    id: '/api/public/cron/reportes-programados',
+    path: '/api/public/cron/reportes-programados',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicCronResumenPendientesRoute =
   ApiPublicCronResumenPendientesRouteImport.update({
     id: '/api/public/cron/resumen-pendientes',
     path: '/api/public/cron/resumen-pendientes',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicGmailRenewalsRoute = ApiPublicGmailRenewalsRouteImport.update({
+  id: '/api/public/gmail/renewals',
+  path: '/api/public/gmail/renewals',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicGmailSendReportRoute =
+  ApiPublicGmailSendReportRouteImport.update({
+    id: '/api/public/gmail/send-report',
+    path: '/api/public/gmail/send-report',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicGmailSendTestSuiteRoute =
+  ApiPublicGmailSendTestSuiteRouteImport.update({
+    id: '/api/public/gmail/send-test-suite',
+    path: '/api/public/gmail/send-test-suite',
     getParentRoute: () => rootRouteImport,
   } as any)
 const LovableEmailTransactionalPreviewRoute =
@@ -285,7 +312,11 @@ export interface FileRoutesByFullPath {
   '/wialon/video': typeof WialonVideoRoute
   '/wialon/': typeof WialonIndexRoute
   '/api/public/cron/avisos-renovacion': typeof ApiPublicCronAvisosRenovacionRoute
+  '/api/public/cron/reportes-programados': typeof ApiPublicCronReportesProgramadosRoute
   '/api/public/cron/resumen-pendientes': typeof ApiPublicCronResumenPendientesRoute
+  '/api/public/gmail/renewals': typeof ApiPublicGmailRenewalsRoute
+  '/api/public/gmail/send-report': typeof ApiPublicGmailSendReportRoute
+  '/api/public/gmail/send-test-suite': typeof ApiPublicGmailSendTestSuiteRoute
   '/lovable/email/transactional/preview': typeof LovableEmailTransactionalPreviewRoute
 }
 export interface FileRoutesByTo {
@@ -324,7 +355,11 @@ export interface FileRoutesByTo {
   '/wialon/video': typeof WialonVideoRoute
   '/wialon': typeof WialonIndexRoute
   '/api/public/cron/avisos-renovacion': typeof ApiPublicCronAvisosRenovacionRoute
+  '/api/public/cron/reportes-programados': typeof ApiPublicCronReportesProgramadosRoute
   '/api/public/cron/resumen-pendientes': typeof ApiPublicCronResumenPendientesRoute
+  '/api/public/gmail/renewals': typeof ApiPublicGmailRenewalsRoute
+  '/api/public/gmail/send-report': typeof ApiPublicGmailSendReportRoute
+  '/api/public/gmail/send-test-suite': typeof ApiPublicGmailSendTestSuiteRoute
   '/lovable/email/transactional/preview': typeof LovableEmailTransactionalPreviewRoute
 }
 export interface FileRoutesById {
@@ -366,7 +401,11 @@ export interface FileRoutesById {
   '/wialon/video': typeof WialonVideoRoute
   '/wialon/': typeof WialonIndexRoute
   '/api/public/cron/avisos-renovacion': typeof ApiPublicCronAvisosRenovacionRoute
+  '/api/public/cron/reportes-programados': typeof ApiPublicCronReportesProgramadosRoute
   '/api/public/cron/resumen-pendientes': typeof ApiPublicCronResumenPendientesRoute
+  '/api/public/gmail/renewals': typeof ApiPublicGmailRenewalsRoute
+  '/api/public/gmail/send-report': typeof ApiPublicGmailSendReportRoute
+  '/api/public/gmail/send-test-suite': typeof ApiPublicGmailSendTestSuiteRoute
   '/lovable/email/transactional/preview': typeof LovableEmailTransactionalPreviewRoute
 }
 export interface FileRouteTypes {
@@ -408,7 +447,11 @@ export interface FileRouteTypes {
     | '/wialon/video'
     | '/wialon/'
     | '/api/public/cron/avisos-renovacion'
+    | '/api/public/cron/reportes-programados'
     | '/api/public/cron/resumen-pendientes'
+    | '/api/public/gmail/renewals'
+    | '/api/public/gmail/send-report'
+    | '/api/public/gmail/send-test-suite'
     | '/lovable/email/transactional/preview'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -447,7 +490,11 @@ export interface FileRouteTypes {
     | '/wialon/video'
     | '/wialon'
     | '/api/public/cron/avisos-renovacion'
+    | '/api/public/cron/reportes-programados'
     | '/api/public/cron/resumen-pendientes'
+    | '/api/public/gmail/renewals'
+    | '/api/public/gmail/send-report'
+    | '/api/public/gmail/send-test-suite'
     | '/lovable/email/transactional/preview'
   id:
     | '__root__'
@@ -488,7 +535,11 @@ export interface FileRouteTypes {
     | '/wialon/video'
     | '/wialon/'
     | '/api/public/cron/avisos-renovacion'
+    | '/api/public/cron/reportes-programados'
     | '/api/public/cron/resumen-pendientes'
+    | '/api/public/gmail/renewals'
+    | '/api/public/gmail/send-report'
+    | '/api/public/gmail/send-test-suite'
     | '/lovable/email/transactional/preview'
   fileRoutesById: FileRoutesById
 }
@@ -511,7 +562,11 @@ export interface RootRouteChildren {
   RastreoTokenRoute: typeof RastreoTokenRoute
   RutaTokenRoute: typeof RutaTokenRoute
   ApiPublicCronAvisosRenovacionRoute: typeof ApiPublicCronAvisosRenovacionRoute
+  ApiPublicCronReportesProgramadosRoute: typeof ApiPublicCronReportesProgramadosRoute
   ApiPublicCronResumenPendientesRoute: typeof ApiPublicCronResumenPendientesRoute
+  ApiPublicGmailRenewalsRoute: typeof ApiPublicGmailRenewalsRoute
+  ApiPublicGmailSendReportRoute: typeof ApiPublicGmailSendReportRoute
+  ApiPublicGmailSendTestSuiteRoute: typeof ApiPublicGmailSendTestSuiteRoute
   LovableEmailTransactionalPreviewRoute: typeof LovableEmailTransactionalPreviewRoute
 }
 
@@ -776,11 +831,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicCronAvisosRenovacionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/cron/reportes-programados': {
+      id: '/api/public/cron/reportes-programados'
+      path: '/api/public/cron/reportes-programados'
+      fullPath: '/api/public/cron/reportes-programados'
+      preLoaderRoute: typeof ApiPublicCronReportesProgramadosRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/cron/resumen-pendientes': {
       id: '/api/public/cron/resumen-pendientes'
       path: '/api/public/cron/resumen-pendientes'
       fullPath: '/api/public/cron/resumen-pendientes'
       preLoaderRoute: typeof ApiPublicCronResumenPendientesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/gmail/renewals': {
+      id: '/api/public/gmail/renewals'
+      path: '/api/public/gmail/renewals'
+      fullPath: '/api/public/gmail/renewals'
+      preLoaderRoute: typeof ApiPublicGmailRenewalsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/gmail/send-report': {
+      id: '/api/public/gmail/send-report'
+      path: '/api/public/gmail/send-report'
+      fullPath: '/api/public/gmail/send-report'
+      preLoaderRoute: typeof ApiPublicGmailSendReportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/gmail/send-test-suite': {
+      id: '/api/public/gmail/send-test-suite'
+      path: '/api/public/gmail/send-test-suite'
+      fullPath: '/api/public/gmail/send-test-suite'
+      preLoaderRoute: typeof ApiPublicGmailSendTestSuiteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/lovable/email/transactional/preview': {
@@ -868,7 +951,11 @@ const rootRouteChildren: RootRouteChildren = {
   RastreoTokenRoute: RastreoTokenRoute,
   RutaTokenRoute: RutaTokenRoute,
   ApiPublicCronAvisosRenovacionRoute: ApiPublicCronAvisosRenovacionRoute,
+  ApiPublicCronReportesProgramadosRoute: ApiPublicCronReportesProgramadosRoute,
   ApiPublicCronResumenPendientesRoute: ApiPublicCronResumenPendientesRoute,
+  ApiPublicGmailRenewalsRoute: ApiPublicGmailRenewalsRoute,
+  ApiPublicGmailSendReportRoute: ApiPublicGmailSendReportRoute,
+  ApiPublicGmailSendTestSuiteRoute: ApiPublicGmailSendTestSuiteRoute,
   LovableEmailTransactionalPreviewRoute: LovableEmailTransactionalPreviewRoute,
 }
 export const routeTree = rootRouteImport
