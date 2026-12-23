@@ -11,6 +11,9 @@ export interface RenewalScopeUnit {
 
 export interface RenewalScopeRule {
   id: string;
+  customer_number?: number | null;
+  customer_name?: string | null;
+  billing_rfc?: string | null;
   platform: RenewalPlatformCode;
   platform_account_id: string;
   platform_account_name: string;
@@ -108,8 +111,28 @@ export function normalizeScopeRules(raw: unknown): RenewalScopeRule[] {
     const rawCycle = obj["billing_cycle"];
     const billingCycle = isBillingPeriod(rawCycle) ? rawCycle : null;
 
+    const rawCustNum = obj["customer_number"];
+    const customerNumber =
+      rawCustNum !== null &&
+      rawCustNum !== undefined &&
+      Number.isFinite(Number(rawCustNum)) &&
+      Number(rawCustNum) > 0
+        ? Math.floor(Number(rawCustNum))
+        : null;
+    const customerName = obj["customer_name"] ? String(obj["customer_name"]).trim().slice(0, 200) : null;
+    const billingRfc = obj["billing_rfc"]
+      ? String(obj["billing_rfc"])
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-ZÑ&0-9]/g, "")
+          .slice(0, 13)
+      : null;
+
     out.push({
       id: String(obj["id"] ?? `scope-${i + 1}`).trim() || `scope-${i + 1}`,
+      customer_number: customerNumber,
+      customer_name: customerName || null,
+      billing_rfc: billingRfc || null,
       platform: normalizeRenewalPlatform(obj["platform"]),
       platform_account_id: String(obj["platform_account_id"] ?? "").trim(),
       platform_account_name: String(obj["platform_account_name"] ?? "").trim(),
@@ -137,7 +160,9 @@ export function matchRenewalAgainstScopeRules(
     renewal_kind?: string | null;
     unit_name?: string | null;
     imei?: string | null;
+    customer_number?: number | null;
     customer_name?: string | null;
+    billing_rfc?: string | null;
   },
   rules: RenewalScopeRule[],
   ruleMatchCounts: Map<string, number>,
@@ -150,10 +175,25 @@ export function matchRenewalAgainstScopeRules(
   const rowKind = normalizeRenewalServiceType(row.renewal_kind);
   const rowUnit = normalizeMatchText(row.unit_name);
   const rowImei = String(row.imei ?? "").replace(/\D/g, "");
+  const rowCustNum =
+    row.customer_number !== null && row.customer_number !== undefined && Number.isFinite(Number(row.customer_number))
+      ? Number(row.customer_number)
+      : null;
+  const rowRfc = String(row.billing_rfc ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-ZÑ&0-9]/g, "");
 
   for (const rule of rules) {
     if (rule.platform !== rowPlatform) continue;
     if (rule.service_type !== "all" && rule.service_type !== rowKind) continue;
+
+    // Si la regla está ligada a un perfil de facturación específico de Supabase,
+    // exigir coincidencia por número de cliente o RFC (salvo coincidencia explícita de IMEI/unidad).
+    const hasBillingFilter = Boolean(rule.customer_number || rule.billing_rfc);
+    const billingMatched =
+      (rule.customer_number && rowCustNum && rule.customer_number === rowCustNum) ||
+      (rule.billing_rfc && rowRfc && rule.billing_rfc === rowRfc);
 
     if (rule.selected_units.length > 0) {
       const unitMatched = rule.selected_units.some((u) => {
@@ -170,6 +210,9 @@ export function matchRenewalAgainstScopeRules(
         return false;
       });
       if (!unitMatched) continue;
+      if (hasBillingFilter && !billingMatched && (rowCustNum || rowRfc)) continue;
+    } else if (hasBillingFilter && !billingMatched) {
+      continue;
     }
 
     const usedCount = ruleMatchCounts.get(rule.id) ?? 0;

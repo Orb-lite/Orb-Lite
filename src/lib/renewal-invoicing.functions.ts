@@ -18,6 +18,9 @@ const scopeUnitSchema = z.object({
 
 const scopeRuleSchema = z.object({
   id: z.string().trim().min(1).max(80),
+  customer_number: z.number().int().positive().nullable().optional(),
+  customer_name: z.string().trim().max(200).nullable().optional(),
+  billing_rfc: z.string().trim().max(20).nullable().optional(),
   platform: z.enum(["ORB-LITE", "ORB-FULL"]),
   platform_account_id: z.string().trim().max(80).default(""),
   platform_account_name: z.string().trim().max(160).default(""),
@@ -119,6 +122,14 @@ export const renewalInvoicingSaveConfig = createServerFn({ method: "POST" })
         default_uso_cfdi: patch.default_uso_cfdi.toUpperCase(),
         scope_rules: patch.scope_rules.map((r) => ({
           id: r.id,
+          customer_number: r.customer_number ?? null,
+          customer_name: r.customer_name ?? null,
+          billing_rfc: r.billing_rfc
+            ? r.billing_rfc
+                .trim()
+                .toUpperCase()
+                .replace(/[^A-ZÑ&0-9]/g, "")
+            : null,
           platform: r.platform,
           platform_account_id: r.platform_account_id,
           platform_account_name: r.platform_account_name,
@@ -274,6 +285,192 @@ export const renewalListPlatformAccounts = createServerFn({ method: "POST" })
       accounts,
       allKnownUnits: uniqueUnits,
     };
+  });
+
+export interface BillingCustomerProfile {
+  customerNumber: number;
+  fullName: string;
+  email: string | null;
+  phone: string | null;
+  legalName: string | null;
+  rfc: string | null;
+  taxRegime: string | null;
+  cfdiUse: string | null;
+  fiscalZip: string | null;
+  fiscalAddress: string | null;
+  billingEmail: string | null;
+  billingPhone: string | null;
+  readyToStamp: boolean;
+  missingFields: string[];
+}
+
+export const renewalListBillingCustomers = createServerFn({ method: "POST" })
+  .validator((data: unknown) =>
+    z.object({ accessToken: tokenField }).parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { requireStrictCrmUser } = await import("@/lib/crm-auth.server");
+    await requireStrictCrmUser(data.accessToken);
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: rows, error } = await supabaseAdmin
+      .from("customers")
+      .select("customer_number, full_name, email, phone, billing")
+      .order("customer_number", { ascending: false })
+      .limit(500);
+
+    if (error) throw new Error(error.message);
+
+    const customers: BillingCustomerProfile[] = (
+      (rows ?? []) as Array<{
+        customer_number: number | null;
+        full_name: string | null;
+        email: string | null;
+        phone: string | null;
+        billing: Record<string, unknown> | null;
+      }>
+    )
+      .filter((r) => r.customer_number !== null && Number.isFinite(Number(r.customer_number)))
+      .map((r) => {
+        const b = r.billing && typeof r.billing === "object" ? r.billing : {};
+        const rfc = String(b["rfc"] ?? "")
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-ZÑ&0-9]/g, "");
+        const legalName = String(b["legalName"] ?? "").trim();
+        const taxRegime = String(b["taxRegime"] ?? "").trim();
+        const cfdiUse = String(b["cfdiUse"] ?? "").trim();
+        const fiscalZip = String(b["fiscalZip"] ?? "").trim();
+        const fiscalAddress = String(b["fiscalAddress"] ?? "").trim();
+        const billingEmail = String(b["email"] ?? r.email ?? "").trim();
+        const billingPhone = String(b["phone"] ?? r.phone ?? "").trim();
+
+        const missingFields: string[] = [];
+        if (!/^([A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3})$/.test(rfc)) missingFields.push("RFC válido");
+        if (!legalName && !r.full_name) missingFields.push("Razón social");
+        if (!/\b\d{5}\b/.test(fiscalZip)) missingFields.push("C.P. fiscal");
+        if (!/\b\d{3}\b/.test(taxRegime)) missingFields.push("Régimen fiscal");
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingEmail)) missingFields.push("Correo");
+
+        return {
+          customerNumber: Number(r.customer_number),
+          fullName: String(r.full_name ?? legalName ?? "Cliente"),
+          email: r.email ? String(r.email) : null,
+          phone: r.phone ? String(r.phone) : null,
+          legalName: legalName || null,
+          rfc: rfc || null,
+          taxRegime: taxRegime || null,
+          cfdiUse: cfdiUse || null,
+          fiscalZip: fiscalZip || null,
+          fiscalAddress: fiscalAddress || null,
+          billingEmail: billingEmail || null,
+          billingPhone: billingPhone || null,
+          readyToStamp: missingFields.filter((m) => m !== "Correo").length === 0,
+          missingFields,
+        };
+      });
+
+    return { customers };
+  });
+
+export const renewalSaveBillingCustomerProfile = createServerFn({ method: "POST" })
+  .validator((data: unknown) =>
+    z
+      .object({
+        accessToken: tokenField,
+        customerNumber: z.number().int().positive().nullable().optional(),
+        fullName: z.string().trim().min(1).max(200),
+        legalName: z.string().trim().min(1).max(200),
+        rfc: z.string().trim().min(10).max(20),
+        taxRegime: z.string().trim().max(160).default(""),
+        cfdiUse: z.string().trim().max(160).default("G03 - Gastos en general"),
+        fiscalZip: z.string().trim().max(10).default(""),
+        fiscalAddress: z.string().trim().max(400).default(""),
+        email: z.string().trim().max(160).default(""),
+        phone: z.string().trim().max(40).default(""),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { requireStrictCrmUser } = await import("@/lib/crm-auth.server");
+    await requireStrictCrmUser(data.accessToken);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+    const cleanRfc = data.rfc
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-ZÑ&0-9]/g, "");
+    const billingObj = {
+      legalName: data.legalName.trim().toUpperCase(),
+      rfc: cleanRfc,
+      taxRegime: data.taxRegime.trim(),
+      cfdiUse: data.cfdiUse.trim(),
+      fiscalZip: data.fiscalZip.replace(/\D/g, "").slice(0, 5),
+      fiscalAddress: data.fiscalAddress.trim(),
+      email: data.email.trim(),
+      phone: data.phone.trim(),
+    };
+
+    const nowIso = new Date().toISOString();
+    if (data.customerNumber) {
+      const { data: updated, error } = await supabaseAdmin
+        .from("customers")
+        .update({
+          full_name: data.fullName.trim(),
+          email: billingObj.email || null,
+          phone: billingObj.phone || null,
+          billing: billingObj,
+          updated_at: nowIso,
+        })
+        .eq("customer_number", data.customerNumber)
+        .select("customer_number, full_name, email, phone, billing")
+        .maybeSingle();
+
+      if (error) throw new Error(error.message);
+      if (!updated) throw new Error(`No se encontró el cliente #${data.customerNumber} en Supabase.`);
+      return {
+        customerNumber: Number(updated.customer_number),
+        fullName: String(updated.full_name ?? data.fullName),
+        rfc: cleanRfc,
+        legalName: billingObj.legalName,
+      };
+    }
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const newNumber = Math.floor(10000 + Math.random() * 89999);
+      const { data: inserted, error } = await supabaseAdmin
+        .from("customers")
+        .insert({
+          customer_number: newNumber,
+          full_name: data.fullName.trim(),
+          email: billingObj.email || null,
+          phone: billingObj.phone || "0000000000",
+          contact: {
+            fullName: data.fullName.trim(),
+            email: billingObj.email || undefined,
+            phone: billingObj.phone || undefined,
+          },
+          billing: billingObj,
+          orders_count: 0,
+          total_spent: 0,
+          updated_at: nowIso,
+        })
+        .select("customer_number, full_name")
+        .single();
+
+      if (!error && inserted) {
+        return {
+          customerNumber: Number(inserted.customer_number),
+          fullName: String(inserted.full_name ?? data.fullName),
+          rfc: cleanRfc,
+          legalName: billingObj.legalName,
+        };
+      }
+      if (error?.code !== "23505") {
+        throw new Error(error?.message || "No se pudo crear el perfil fiscal en Supabase.");
+      }
+    }
+    throw new Error("No se pudo asignar un número de cliente único. Intenta de nuevo.");
   });
 
 export const renewalInvoicingRunNow = createServerFn({ method: "POST" })

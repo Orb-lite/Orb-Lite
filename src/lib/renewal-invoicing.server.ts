@@ -521,20 +521,41 @@ export async function buildMonthlyRenewalGroups(
   >();
 
   for (const row of renRes.data ?? []) {
-    const scopeCheck = matchRenewalAgainstScopeRules(row, activeScopeRules, ruleMatchCounts);
-    if (!scopeCheck.matched) {
-      continue;
-    }
-
-    const custNum =
+    const rawCustNum =
       row.customer_number !== null && row.customer_number !== undefined
         ? Number(row.customer_number)
         : null;
     const rowEmail = typeof row.customer_email === "string" ? row.customer_email.trim().toLowerCase() : "";
-    const customer =
-      (custNum !== null ? custByNumber.get(custNum) : undefined) ??
+    let customer =
+      (rawCustNum !== null ? custByNumber.get(rawCustNum) : undefined) ??
       (rowEmail ? custByEmail.get(rowEmail) : undefined) ??
       null;
+
+    const initialBilling =
+      customer?.billing && typeof customer.billing === "object"
+        ? (customer.billing as Record<string, any>)
+        : {};
+    const initialRfc = cleanRfc(initialBilling["rfc"]);
+
+    const scopeCheck = matchRenewalAgainstScopeRules(
+      {
+        ...row,
+        customer_number: rawCustNum,
+        billing_rfc: initialRfc || null,
+      },
+      activeScopeRules,
+      ruleMatchCounts,
+    );
+    if (!scopeCheck.matched) {
+      continue;
+    }
+
+    // Si la renovación no tenía customer_number pero coincidió con una regla
+    // ligada a un perfil de facturación en Supabase, usar ese perfil para CFDI 4.0.
+    const custNum = rawCustNum ?? scopeCheck.matchedRule?.customer_number ?? null;
+    if (!customer && scopeCheck.matchedRule?.customer_number) {
+      customer = custByNumber.get(scopeCheck.matchedRule.customer_number) ?? null;
+    }
 
     const billing =
       customer?.billing && typeof customer.billing === "object"
