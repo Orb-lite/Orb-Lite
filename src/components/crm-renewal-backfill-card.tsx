@@ -75,8 +75,15 @@ export function CrmRenewalBackfillCard() {
       });
     },
     onSuccess: (res) => {
+      if (!res || !Array.isArray(res.drafts)) {
+        setDrafts(null);
+        toast.error(
+          "El servidor no devolvió las ventas de Supabase (respuesta inválida de /_serverFn). Verifica que el backend esté desplegado.",
+        );
+        return;
+      }
       setDrafts(res.drafts);
-      setScannedOrders(res.scannedOrders);
+      setScannedOrders(Number(res.scannedOrders ?? 0));
       const omitted = omitIvanFirstTwo ? autoOmitFirstTwoIvanMaya(res.drafts) : new Set<string>();
       setOmittedByRuleKeys(omitted);
       const nextSelected = new Set<string>();
@@ -90,7 +97,7 @@ export function CrmRenewalBackfillCard() {
         toast.info("No se encontraron ventas que coincidan con esa búsqueda.");
       } else {
         toast.success(
-          `Encontrados ${res.drafts.length} registro(s) en ${res.scannedOrders} pedido(s) de Supabase`,
+          `Encontrados ${res.drafts.length} registro(s) en ${Number(res.scannedOrders ?? 0)} pedido(s) de Supabase`,
         );
       }
     },

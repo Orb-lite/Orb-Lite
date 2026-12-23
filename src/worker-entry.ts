@@ -10,6 +10,11 @@ type ServerEntry = {
 let serverEntryPromise: Promise<ServerEntry> | undefined;
 
 async function getServerEntry(): Promise<ServerEntry> {
+  const viteSsr = (globalThis as { __nitro_vite_envs__?: { ssr?: ServerEntry } })
+    .__nitro_vite_envs__?.ssr;
+  if (viteSsr) {
+    return viteSsr;
+  }
   if (!serverEntryPromise) {
     serverEntryPromise = import("@tanstack/react-start/server-entry").then(
       (m) => (m.default ?? m) as ServerEntry,

@@ -151,8 +151,13 @@ function RootComponent() {
         <Toaster position="top-center" />
         <ClientOnly>
           <AssistantChat />
+          {typeof window !== "undefined" &&
+          !window.location.hostname.endsWith(".workers.dev") &&
+          !window.location.hostname.includes("localhost") &&
+          !window.location.hostname.includes("run.app") ? (
+            <SpeedInsights />
+          ) : null}
         </ClientOnly>
-        <SpeedInsights />
       </div>
     </QueryClientProvider>
   );
