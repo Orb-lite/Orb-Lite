@@ -47,10 +47,14 @@ function isH3SwallowedErrorBody(body: string): boolean {
 }
 
 function syncWorkerEnvToProcess(env: unknown): void {
-  if (!env || typeof env !== "object") return;
+  const source =
+    env && typeof env === "object"
+      ? env
+      : (globalThis as { __env__?: unknown }).__env__;
+  if (!source || typeof source !== "object") return;
   const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
   if (!proc?.env) return;
-  for (const [key, value] of Object.entries(env as Record<string, unknown>)) {
+  for (const [key, value] of Object.entries(source as Record<string, unknown>)) {
     if (typeof value === "string" && value.length > 0 && !proc.env[key]) {
       proc.env[key] = value;
     }
