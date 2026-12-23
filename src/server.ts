@@ -46,8 +46,20 @@ function isH3SwallowedErrorBody(body: string): boolean {
   }
 }
 
+function syncWorkerEnvToProcess(env: unknown): void {
+  if (!env || typeof env !== "object") return;
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  if (!proc?.env) return;
+  for (const [key, value] of Object.entries(env as Record<string, unknown>)) {
+    if (typeof value === "string" && value.length > 0 && !proc.env[key]) {
+      proc.env[key] = value;
+    }
+  }
+}
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    syncWorkerEnvToProcess(env);
     const url = new URL(request.url);
     const origin = request.headers.get("origin") || "";
     const isAllowedOrigin =
