@@ -1,5 +1,9 @@
 import { findVariant, renewalMeta } from "@/data/catalog";
-import { BILLING_PERIOD_MONTHS, type BillingPeriod } from "@/lib/billing-period";
+import {
+  BILLING_PERIOD_MONTHS,
+  extractMexicoYearMonth,
+  type BillingPeriod,
+} from "@/lib/billing-period";
 
 export interface DerivedRenewalDraft {
   dedupeKey: string;
@@ -39,16 +43,14 @@ export function computeRenewalDateFromSale(
   advanceToUpcoming: boolean,
   now: Date = new Date(),
 ): string {
-  const parsed = new Date(saleIso);
-  const safeDate = Number.isNaN(parsed.getTime()) ? now : parsed;
   const stepMonths = BILLING_PERIOD_MONTHS[period] ?? 12;
-  const year = safeDate.getUTCFullYear();
-  const month = safeDate.getUTCMonth(); // 0..11
+  const { year, monthIndex } = extractMexicoYearMonth(saleIso || now);
 
-  let candidate = new Date(Date.UTC(year, month + stepMonths, 1));
+  let candidate = new Date(Date.UTC(year, monthIndex + stepMonths, 1));
 
   if (advanceToUpcoming) {
-    const minUpcoming = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const nowYm = extractMexicoYearMonth(now);
+    const minUpcoming = new Date(Date.UTC(nowYm.year, nowYm.monthIndex, 1));
     let guard = 0;
     while (candidate < minUpcoming && guard < 120) {
       candidate = new Date(
@@ -97,7 +99,7 @@ export function inferRenewalPlan(item: Record<string, any>): InferredPlan | null
       };
     }
 
-    // 2) Kits con servicio incluido (el primer año viene incluido; se programa su renovación al aniversario)
+    // 2) Kits con servicio incluido (el equipo se cobra en 1 exhibición; solo el servicio se renueva al aniversario)
     if (variantId === "kit-op1") {
       return {
         variantId: "renov-sim",
@@ -106,7 +108,7 @@ export function inferRenewalPlan(item: Record<string, any>): InferredPlan | null
         renewalKind: "sim",
         renewalPeriod: "annual",
         amount: 590,
-        sourceLabel: "Kit Opción 1 (SIM 1 año incluida)",
+        sourceLabel: "Kit Opción 1 (equipo 1 exhibición; SIM renueva en 12 meses)",
       };
     }
     if (variantId === "kit-op2" || variantId === "b2c-full") {
@@ -119,25 +121,34 @@ export function inferRenewalPlan(item: Record<string, any>): InferredPlan | null
         amount: 750,
         sourceLabel:
           variantId === "kit-op2"
-            ? "Kit Completo ORB-LITE (1 año incluido)"
-            : "Servicio Completo Usuario Final (1 año incluido)",
+            ? "Kit Completo ORB-LITE (equipo 1 exhibición; servicio renueva en 12 meses)"
+            : "Servicio Completo Usuario Final (equipo 1 exhibición; servicio renueva en 12 meses)",
       };
     }
     if (variantId === "kit-op3") {
-      // Solo hardware: no genera renovación automática
+      // Solo hardware: 1 exhibición, no genera renovación automática
       return null;
     }
   }
 
   // 3) Líneas personalizadas / texto libre en ventas del CRM
-  const isHardwareOnly = /solo equipo|solo hardware|ftc927.*sin/.test(combined);
-  if (isHardwareOnly) return null;
-
-  const looksLikeRenewalOrService =
-    /renova|licencia|plataforma|wialon|orb.?full|orb.?lite|monitoreo|mensual|trimestral|semestral|anual|sim|chip|datos|gps/.test(
+  // La venta de equipos/hardware es en 1 sola exhibición y NO genera cron de renovación
+  // salvo que la línea incluya explícitamente servicio o renovación recurrente.
+  const hasExplicitService =
+    /renova|licencia|plataforma|wialon|orb.?full|orb.?lite|monitoreo|mensual|trimestral|semestral|anual|sim|chip|datos|m2m/.test(
       combined,
     );
-  if (!looksLikeRenewalOrService) return null;
+  const isHardwareOnly =
+    /solo equipo|solo hardware|equipo solo|sin servicio|sin plataforma|sin renovacion|1 exhibicion|una sola exhibicion|pago unico|ftc927.*sin/.test(
+      combined,
+    ) ||
+    ((/venta de equipo|compra de equipo|equipo gps|hardware|ftc927|fmc920|fmb920|teltonika|rastreador/.test(
+      combined,
+    )) &&
+      !hasExplicitService);
+  if (isHardwareOnly) return null;
+
+  if (!hasExplicitService) return null;
 
   const isSemiannual = /semestral|semiannual|6\s*mes/.test(combined);
   const isQuarterly = /trimestral|quarterly|3\s*mes/.test(combined);
@@ -298,7 +309,18 @@ export function deriveRenewalsFromOrders(options: {
 
     const orderId = String(order["order_id"] ?? order["id"] ?? "").trim();
     const saleIso = String(order["paid_at"] || order["created_at"] || new Date().toISOString());
-    const saleDate = saleIso.slice(0, 10);
+    const saleDate = /^\d{4}-\d{2}-\d{2}$/.test(saleIso.trim())
+      ? saleIso.trim()
+      : (() => {
+          const d = new Date(saleIso);
+          if (Number.isNaN(d.getTime())) return saleIso.slice(0, 10);
+          return new Intl.DateTimeFormat("en-CA", {
+            timeZone: "America/Mexico_City",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          }).format(d);
+        })();
     const items = Array.isArray(order["items"]) ? (order["items"] as Array<Record<string, any>>) : [];
 
     for (const item of items) {

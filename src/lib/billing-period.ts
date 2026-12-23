@@ -110,13 +110,53 @@ export function formatBillingPeriodLabel(raw: unknown): string {
   return BILLING_PERIOD_LABELS[normalizeBillingPeriod(raw, "annual")];
 }
 
-/** Calcula la próxima fecha de renovación (siempre el día 1) sumando 1, 3, 6 o 12 meses. */
+const MEXICO_YM_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Mexico_City",
+  year: "numeric",
+  month: "2-digit",
+});
+
+/**
+ * Extrae `{ year, monthIndex }` (0..11) respetando:
+ * - Fechas puras `YYYY-MM` o `YYYY-MM-DD` literalmente (sin desplazar por zona horaria).
+ * - Timestamps ISO con hora o `Date` en horario de Ciudad de México (`America/Mexico_City`).
+ */
+export function extractMexicoYearMonth(raw: string | Date): {
+  year: number;
+  monthIndex: number;
+} {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    const dateOnlyMatch = trimmed.match(/^(\d{4})-(0[1-9]|1[0-2])(?:-\d{2})?$/);
+    if (dateOnlyMatch) {
+      return {
+        year: Number(dateOnlyMatch[1]),
+        monthIndex: Number(dateOnlyMatch[2]) - 1,
+      };
+    }
+    const parsed = new Date(trimmed);
+    const safe = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+    const parts = MEXICO_YM_FORMATTER.formatToParts(safe);
+    const year = Number(parts.find((p) => p.type === "year")?.value ?? safe.getUTCFullYear());
+    const month1 = Number(parts.find((p) => p.type === "month")?.value ?? safe.getUTCMonth() + 1);
+    return { year, monthIndex: month1 - 1 };
+  }
+
+  const safe = Number.isNaN(raw.getTime()) ? new Date() : raw;
+  const parts = MEXICO_YM_FORMATTER.formatToParts(safe);
+  const year = Number(parts.find((p) => p.type === "year")?.value ?? safe.getUTCFullYear());
+  const month1 = Number(parts.find((p) => p.type === "month")?.value ?? safe.getUTCMonth() + 1);
+  return { year, monthIndex: month1 - 1 };
+}
+
+/** Calcula la próxima fecha de renovación (siempre el día 1 en hora CDMX) sumando 1, 3, 6 o 12 meses. */
 export function getNextRenewalDateForPeriod(
   period: BillingPeriod,
   from: Date = new Date(),
 ): string {
   const monthsToAdd = BILLING_PERIOD_MONTHS[period] ?? 12;
-  const next = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + monthsToAdd, 1));
+  const { year, monthIndex } = extractMexicoYearMonth(from);
+  const next = new Date(Date.UTC(year, monthIndex + monthsToAdd, 1));
   return next.toISOString().slice(0, 10);
 }
 

@@ -47,6 +47,7 @@ export interface RenewalInvoiceRunSummary {
   customer_name: string;
   customer_email: string | null;
   rfc: string | null;
+  renewal_ids: string[];
   units_count: number;
   subtotal: number;
   iva: number;
@@ -150,6 +151,7 @@ export interface MonthlyRenewalGroup {
   missingFields: string[];
   readyToStamp: boolean;
   readyToEmail: boolean;
+  isSupplemental?: boolean;
   existingRun: {
     id: string;
     status: string;
@@ -417,7 +419,7 @@ export async function listRenewalInvoiceRuns(targetMonth?: string): Promise<{
   let query = supabaseAdmin
     .from("renewal_invoice_runs")
     .select(
-      "id, group_key, target_month, customer_number, customer_name, customer_email, rfc, units_count, subtotal, iva, total, status, facty_invoice_id, cfdi_uuid, pdf_url, xml_url, email_sent, error_message, created_at, updated_at",
+      "id, group_key, target_month, customer_number, customer_name, customer_email, rfc, renewal_ids, units_count, subtotal, iva, total, status, facty_invoice_id, cfdi_uuid, pdf_url, xml_url, email_sent, error_message, created_at, updated_at",
     )
     .order("created_at", { ascending: false })
     .limit(100);
@@ -443,6 +445,9 @@ export async function listRenewalInvoiceRuns(targetMonth?: string): Promise<{
     customer_name: String(r["customer_name"] ?? ""),
     customer_email: r["customer_email"] ? String(r["customer_email"]) : null,
     rfc: r["rfc"] ? String(r["rfc"]) : null,
+    renewal_ids: Array.isArray(r["renewal_ids"])
+      ? (r["renewal_ids"] as unknown[]).map((id) => String(id))
+      : [],
     units_count: Number(r["units_count"] ?? 0),
     subtotal: Number(r["subtotal"] ?? 0),
     iva: Number(r["iva"] ?? 0),
@@ -520,6 +525,28 @@ export async function buildMonthlyRenewalGroups(
     }
   >();
 
+  const stampedRunsByBaseKey = new Map<string, RenewalInvoiceRunSummary[]>();
+  const stampedRunKeyByRenewalId = new Map<string, string>();
+  const stampedRenewalIdsByBaseKey = new Map<string, Set<string>>();
+  for (const r of runsRes.runs) {
+    if (!r.group_key || !r.facty_invoice_id) continue;
+    const baseKey = r.group_key.includes(":extra:")
+      ? r.group_key.split(":extra:")[0]!
+      : r.group_key;
+    const list = stampedRunsByBaseKey.get(baseKey) ?? [];
+    list.push(r);
+    stampedRunsByBaseKey.set(baseKey, list);
+    const idSet = stampedRenewalIdsByBaseKey.get(baseKey) ?? new Set<string>();
+    for (const rid of r.renewal_ids) {
+      const s = String(rid);
+      idSet.add(s);
+      if (!stampedRunKeyByRenewalId.has(s)) {
+        stampedRunKeyByRenewalId.set(s, r.group_key);
+      }
+    }
+    stampedRenewalIdsByBaseKey.set(baseKey, idSet);
+  }
+
   for (const row of renRes.data ?? []) {
     const rawCustNum =
       row.customer_number !== null && row.customer_number !== undefined
@@ -577,7 +604,27 @@ export async function buildMonthlyRenewalGroups(
       keyPart = `n:${resolvedName.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 40)}`;
     }
 
-    const groupKey = `${bounds.periodKey}:${keyPart}`;
+    const baseGroupKey = `${bounds.periodKey}:${keyPart}`;
+    const stampedIds = stampedRenewalIdsByBaseKey.get(baseGroupKey);
+    const hasPriorStampedRun = (stampedRunsByBaseKey.get(baseGroupKey)?.length ?? 0) > 0;
+    const rowId = String(row.id ?? "");
+
+    // Si este periodo ya tenía factura(s) timbrada(s):
+    // - Los equipos ya facturados permanecen en su run original (sin duplicar cobro).
+    // - Los equipos NUEVOS agregados después se agrupan en un complemento (:extra:...)
+    //   para facturarse automáticamente en este mismo periodo.
+    let groupKey = baseGroupKey;
+    const existingStampedKey = stampedRunKeyByRenewalId.get(rowId);
+    if (existingStampedKey) {
+      groupKey = existingStampedKey;
+    } else if (hasPriorStampedRun && stampedIds && stampedIds.size > 0) {
+      const existingUnstampedExtra = Array.from(grouped.keys()).find(
+        (k) => k.startsWith(`${baseGroupKey}:extra:`) && !runByKey.get(k)?.facty_invoice_id,
+      );
+      groupKey =
+        existingUnstampedExtra ?? `${baseGroupKey}:extra:${rowId.replace(/-/g, "").slice(0, 8)}`;
+    }
+
     const existing = grouped.get(groupKey);
     if (existing) {
       existing.rows.push({ row, matchedRule: scopeCheck.matchedRule });
@@ -694,6 +741,7 @@ export async function buildMonthlyRenewalGroups(
       missingFields,
       readyToStamp: missingFields.filter((m) => m !== "Correo electrónico").length === 0,
       readyToEmail: isValidEmail(customerEmail),
+      isSupplemental: groupKey.includes(":extra:"),
       existingRun: run
         ? {
             id: String(run.id),

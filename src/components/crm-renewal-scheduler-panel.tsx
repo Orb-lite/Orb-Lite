@@ -676,6 +676,11 @@ export function CrmRenewalSchedulerPanel() {
                           {g.unitsCount} equipo{g.unitsCount === 1 ? "" : "s"} consolidado
                           {g.unitsCount === 1 ? "" : "s"}
                         </Badge>
+                        {g.isSupplemental ? (
+                          <Badge variant="secondary" className="text-[10px]">
+                            Complemento (equipo nuevo)
+                          </Badge>
+                        ) : null}
                         {done ? (
                           <Badge variant="outline" className="border-emerald-500/50 text-emerald-600">
                             <CheckCircle2 className="mr-1 h-3 w-3" />

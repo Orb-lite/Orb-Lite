@@ -9,12 +9,20 @@
 import { renewalMeta } from "@/data/catalog";
 import {
   BILLING_PERIOD_MONTHS,
+  extractMexicoYearMonth,
   formatBillingPeriodLabel,
   getNextRenewalDateForPeriod,
   normalizeBillingPeriod,
   type BillingPeriod,
 } from "@/lib/billing-period";
 import { inferRenewalPlan, normalizeText } from "@/lib/renewal-backfill";
+import {
+  normalizeRenewalPlatform,
+  normalizeRenewalServiceType,
+  normalizeScopeRules,
+} from "@/lib/renewal-scope";
+import { isMissingColumnError } from "@/lib/cron-auth.server";
+import { isMissingTableError } from "@/lib/scheduled-emails.server";
 
 export type RenewalPeriodo = BillingPeriod;
 
@@ -23,21 +31,15 @@ export function nextRenewalDate(period: RenewalPeriodo, from: Date = new Date())
   return getNextRenewalDateForPeriod(period, from);
 }
 
-/** Suma 1, 3, 6 o 12 meses a una fecha YYYY-MM-DD (o ISO) y devuelve siempre YYYY-MM-01. */
+/**
+ * Suma 1, 3, 6 o 12 meses a una fecha y devuelve siempre el día 1 (`YYYY-MM-01`)
+ * usando el mes calendario de Ciudad de México para timestamps ISO.
+ * Ejemplo (anual): cualquier venta entre el 1 y 31 de dic 2026 → `2027-12-01`.
+ */
 export function advanceRenewalDateByPeriod(baseDateStr: string, period: BillingPeriod): string {
   const stepMonths = BILLING_PERIOD_MONTHS[period] ?? 12;
-  const isoMatch = String(baseDateStr ?? "")
-    .trim()
-    .match(/^(\d{4})-(\d{2})/);
-  if (isoMatch) {
-    const year = Number(isoMatch[1]);
-    const monthIdx = Number(isoMatch[2]) - 1;
-    const d = new Date(Date.UTC(year, monthIdx + stepMonths, 1));
-    return d.toISOString().slice(0, 10);
-  }
-  const parsed = new Date(baseDateStr);
-  const safe = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
-  const d = new Date(Date.UTC(safe.getUTCFullYear(), safe.getUTCMonth() + stepMonths, 1));
+  const { year, monthIndex } = extractMexicoYearMonth(String(baseDateStr ?? ""));
+  const d = new Date(Date.UTC(year, monthIndex + stepMonths, 1));
   return d.toISOString().slice(0, 10);
 }
 
@@ -84,12 +86,19 @@ export async function syncRenewalsFromOrder(
   order: OrderForCronSync,
 ): Promise<{ created: number; updated: number; closedPrevious: number }> {
   const saleIso = order.saleDateIso || new Date().toISOString();
-  const saleMonth = saleIso.slice(0, 7);
+  const saleYm = extractMexicoYearMonth(saleIso);
+  const saleMonth = `${saleYm.year}-${String(saleYm.monthIndex + 1).padStart(2, "0")}`;
   const nowIso = new Date().toISOString();
 
   let created = 0;
   let updated = 0;
   let closedPrevious = 0;
+  const newlyAddedUnits: Array<{
+    platform: "ORB-LITE" | "ORB-FULL";
+    serviceType: "platform" | "sim" | "both";
+    name: string;
+    imei: string | null;
+  }> = [];
 
   for (const rawItem of order.items ?? []) {
     const plan = inferRenewalPlan(rawItem as Record<string, any>);
@@ -176,6 +185,12 @@ export async function syncRenewalsFromOrder(
         } else {
           await supabaseAdmin.from("renovaciones").insert(payload);
           created += 1;
+          newlyAddedUnits.push({
+            platform: plan.platform,
+            serviceType: plan.renewalKind,
+            name: slotUnitName || plan.variantName,
+            imei: imeiBase,
+          });
         }
 
         // 2) Si el pago ya está confirmado y existían cron orders previos vencidos o del mes
@@ -216,7 +231,100 @@ export async function syncRenewalsFromOrder(
     }
   }
 
+  // Si el cliente ya tiene una regla de alcance en el cron (por customer_number),
+  // anexar automáticamente los nuevos equipos/servicios para que no queden fuera del periodo.
+  if (newlyAddedUnits.length > 0 && order.customerNumber) {
+    await appendAddedUnitsToMatchingScopeRules(
+      supabaseAdmin,
+      order.customerNumber,
+      newlyAddedUnits,
+    );
+  }
+
   return { created, updated, closedPrevious };
+}
+
+async function appendAddedUnitsToMatchingScopeRules(
+  supabaseAdmin: any,
+  customerNumber: number,
+  addedUnits: Array<{
+    platform: "ORB-LITE" | "ORB-FULL";
+    serviceType: "platform" | "sim" | "both";
+    name: string;
+    imei: string | null;
+  }>,
+): Promise<void> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("renewal_billing_config")
+      .select("scope_rules")
+      .eq("id", "default")
+      .maybeSingle();
+
+    if (error || !data || isMissingTableError(error) || isMissingColumnError(error)) {
+      return;
+    }
+
+    const rules = normalizeScopeRules((data as Record<string, unknown>)["scope_rules"]);
+    if (rules.length === 0) return;
+
+    let changed = false;
+    const nextRules = rules.map((rule) => {
+      if (rule.customer_number !== customerNumber) return rule;
+      const rulePlatform = normalizeRenewalPlatform(rule.platform);
+      const matchingAdded = addedUnits.filter(
+        (u) =>
+          u.platform === rulePlatform &&
+          (rule.service_type === "all" ||
+            rule.service_type === normalizeRenewalServiceType(u.serviceType)),
+      );
+      if (matchingAdded.length === 0) return rule;
+
+      if (rule.selected_units.length > 0) {
+        const nextUnits = [...rule.selected_units];
+        for (const u of matchingAdded) {
+          const cleanImei = u.imei ? u.imei.replace(/\D/g, "") : "";
+          const normName = normalizeText(u.name);
+          const alreadyListed = nextUnits.some((existing) => {
+            const eImei = existing.imei ? existing.imei.replace(/\D/g, "") : "";
+            if (cleanImei && eImei && cleanImei === eImei) return true;
+            return normName !== "" && normalizeText(existing.name) === normName;
+          });
+          if (!alreadyListed) {
+            nextUnits.push({ id: null, name: u.name, imei: u.imei });
+            changed = true;
+          }
+        }
+        return {
+          ...rule,
+          selected_units: nextUnits,
+          units_count: nextUnits.length,
+        };
+      }
+
+      if (rule.units_count > 0) {
+        changed = true;
+        return {
+          ...rule,
+          units_count: rule.units_count + matchingAdded.length,
+        };
+      }
+
+      return rule;
+    });
+
+    if (changed) {
+      await supabaseAdmin
+        .from("renewal_billing_config")
+        .update({
+          scope_rules: nextRules,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", "default");
+    }
+  } catch (err) {
+    console.error("No se pudo actualizar scope_rules con el nuevo equipo", err);
+  }
 }
 
 /** Compatibilidad directa con llamadas anteriores (tienda / CRM). */
