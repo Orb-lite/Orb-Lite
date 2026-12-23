@@ -552,8 +552,8 @@ export function CrmRenewalSchedulerPanel() {
       {/* Vista previa agrupada del periodo */}
       <section className="rounded-xl border border-border bg-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="space-y-0.5">
+          <div className="flex flex-wrap items-end gap-4">
+            <div className="flex flex-col gap-1">
               <Label className="text-xs text-muted-foreground">Mes inicial</Label>
               <Input
                 type="month"
@@ -561,15 +561,15 @@ export function CrmRenewalSchedulerPanel() {
                 onChange={(e) => {
                   if (e.target.value) setTargetMonth(e.target.value);
                 }}
-                className="w-40"
+                className="w-52 shrink-0"
               />
             </div>
-            <div className="space-y-0.5">
+            <div className="flex flex-col gap-1">
               <Label className="text-xs text-muted-foreground">Rango a agrupar</Label>
               <select
                 value={billingCycle}
                 onChange={(e) => setBillingCycle(e.target.value as BillingPeriod)}
-                className="h-9 rounded-md border border-border bg-background px-3 py-1.5 text-xs text-foreground"
+                className="h-9 min-w-[165px] rounded-md border border-border bg-background px-3 py-1.5 text-xs text-foreground"
               >
                 {BILLING_PERIOD_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>

@@ -484,7 +484,7 @@ export async function buildMonthlyRenewalGroups(
       .select("*")
       .gte("renewal_date", bounds.start)
       .lte("renewal_date", bounds.end)
-      .not("status", "in", "(baja,cancelada,pagada)")
+      .or("status.is.null,status.not.in.(baja,cancelada,pagada)")
       .order("renewal_date", { ascending: true }),
     supabaseAdmin
       .from("customers")
