@@ -133,9 +133,9 @@ export function inferRenewalPlan(item: Record<string, any>): InferredPlan | null
 
   // 3) Líneas personalizadas / texto libre en ventas del CRM
   // La venta de equipos/hardware es en 1 sola exhibición y NO genera cron de renovación
-  // salvo que la línea incluya explícitamente servicio o renovación recurrente.
+  // salvo que la línea incluya explícitamente servicio o renovación recurrente (1, 3, 6 o 12 meses).
   const hasExplicitService =
-    /renova|licencia|plataforma|wialon|orb.?full|orb.?lite|monitoreo|mensual|trimestral|semestral|anual|sim|chip|datos|m2m/.test(
+    /renova|licencia|plataforma|wialon|orb.?full|orb.?lite|monitoreo|mensual|trimestral|semestral|anual|sim|chip|datos|m2m|\b(?:1|3|6|12)\s*mes(?:es)?\b|\b(?:1|3|6|12)m\b/.test(
       combined,
     );
   const isHardwareOnly =
@@ -150,9 +150,10 @@ export function inferRenewalPlan(item: Record<string, any>): InferredPlan | null
 
   if (!hasExplicitService) return null;
 
-  const isSemiannual = /semestral|semiannual|6\s*mes/.test(combined);
-  const isQuarterly = /trimestral|quarterly|3\s*mes/.test(combined);
-  const isMonthly = /mensual|mes\b|monthly/.test(combined) && !isSemiannual && !isQuarterly;
+  const isSemiannual = /semestral|semiannual|semestre|6\s*mes|\b6m\b/.test(combined);
+  const isQuarterly = /trimestral|quarterly|trimestre|3\s*mes|\b3m\b/.test(combined);
+  const isMonthly =
+    /mensual|monthly|\b1\s*mes|\bmes\b|\b1m\b/.test(combined) && !isSemiannual && !isQuarterly;
   const normalizedVar = normalizeText(`${variantId} ${variantName}`);
   const hasFullExplicit = /orb.?full|wialon full/.test(normalizedVar);
   const hasLiteExplicit = /orb.?lite|wialon lite/.test(normalizedVar);

@@ -92,14 +92,35 @@ export function normalizeBillingPeriod(
     .toLowerCase()
     .trim();
 
-  if (s === "monthly" || s === "mensual" || s === "mes" || s === "1m") return "monthly";
-  if (s === "quarterly" || s === "trimestral" || s === "trimestre" || s === "3m") {
+  if (s === "monthly" || s === "mensual" || s === "mes" || s === "1m" || /^1\s*mes(?:es)?$/.test(s)) {
+    return "monthly";
+  }
+  if (
+    s === "quarterly" ||
+    s === "trimestral" ||
+    s === "trimestre" ||
+    s === "3m" ||
+    /^3\s*mes(?:es)?$/.test(s)
+  ) {
     return "quarterly";
   }
-  if (s === "semiannual" || s === "semestral" || s === "semestre" || s === "6m") {
+  if (
+    s === "semiannual" ||
+    s === "semestral" ||
+    s === "semestre" ||
+    s === "6m" ||
+    /^6\s*mes(?:es)?$/.test(s)
+  ) {
     return "semiannual";
   }
-  if (s === "annual" || s === "yearly" || s === "anual" || s === "ano" || s === "12m") {
+  if (
+    s === "annual" ||
+    s === "yearly" ||
+    s === "anual" ||
+    s === "ano" ||
+    s === "12m" ||
+    /^12\s*mes(?:es)?$/.test(s)
+  ) {
     return "annual";
   }
   return fallback;
