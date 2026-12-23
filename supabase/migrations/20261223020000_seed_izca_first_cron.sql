@@ -1,5 +1,5 @@
 -- Primer cron anual real desde el pedido #MAN-MXZE6ES3 (IZCA · Cliente #27611)
--- Total del pedido: $1,160.00 ($290.00 c/u IVA incluido × 4 unidades = $1,160.00)
+-- Total del pedido: $1,160.00 ($250.00 c/u sin IVA × 4 unidades = $1,000.00 + $160.00 IVA = $1,160.00)
 -- Próximo cobro anual (hora CDMX): 2027-12-01 (día 1 de diciembre de 2027)
 -- Idempotente: puede ejecutarse varias veces sin duplicar unidades ni reglas.
 
@@ -74,7 +74,7 @@ SELECT
   'annual',
   u.unit_name,
   u.imei,
-  290.00,
+  250.00,
   DATE '2027-12-01',
   'activa',
   'MAN-MXZE6ES3',
@@ -124,7 +124,7 @@ VALUES (
   5,
   9,
   'America/Mexico_City',
-  true,
+  false,
   '03',
   'PUE',
   'G03',
@@ -157,7 +157,7 @@ ON CONFLICT (id) DO UPDATE SET
   billing_cycle = 'annual',
   days_before_renewal = 5,
   send_hour = 9,
-  prices_include_iva = true,
+  prices_include_iva = false,
   default_forma_pago = '03',
   default_metodo_pago = 'PUE',
   default_uso_cfdi = 'G03',
@@ -168,7 +168,7 @@ ON CONFLICT (id) DO UPDATE SET
       SELECT 1
       FROM jsonb_array_elements(COALESCE(public.renewal_billing_config.scope_rules, '[]'::jsonb)) elem
       WHERE elem->>'id' = 'izca-man-mxze6es3'
-         OR (elem->>'customer_number')::int = 27611
+         OR elem->>'customer_number' = '27611'
     )
     THEN public.renewal_billing_config.scope_rules
     ELSE COALESCE(public.renewal_billing_config.scope_rules, '[]'::jsonb) || EXCLUDED.scope_rules

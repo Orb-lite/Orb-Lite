@@ -62,7 +62,15 @@ export const renewalInvoicingGetOverview = createServerFn({ method: "POST" })
     );
     const { runs } = await listRenewalInvoiceRuns();
 
+    const rawServiceKey = (
+      process.env["SUPABASE_SERVICE_ROLE_KEY"] ||
+      process.env["SUPABASE_SECRET_KEY"] ||
+      ""
+    ).trim();
     const envStatus = {
+      supabaseServiceRoleConfigured: Boolean(
+        rawServiceKey && !rawServiceKey.includes("false123"),
+      ),
       factyConfigured: Boolean((process.env["FACTY_API_KEY"] || "").trim()),
       resendConfigured: Boolean((process.env["RESEND_API_KEY"] || "").trim()),
       cronSecretConfigured: Boolean(
@@ -214,7 +222,7 @@ export const renewalListPlatformAccounts = createServerFn({ method: "POST" })
         .from("renovaciones")
         .select("customer_name, customer_email, unit_name, imei, platform, renewal_kind")
         .eq("platform", data.platform)
-        .not("status", "in", "(baja,cancelada,pagada)")
+        .or("status.is.null,status.not.in.(baja,cancelada,pagada)")
         .limit(500),
     ]);
 

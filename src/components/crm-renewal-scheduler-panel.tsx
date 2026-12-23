@@ -65,6 +65,7 @@ interface RenewalOverviewData {
   groups: MonthlyRenewalGroup[];
   migrationPending: boolean;
   envStatus: {
+    supabaseServiceRoleConfigured?: boolean;
     factyConfigured: boolean;
     resendConfigured: boolean;
     cronSecretConfigured: boolean;
@@ -117,9 +118,15 @@ export function CrmRenewalSchedulerPanel() {
     queryKey: ["renewal-invoicing-overview", targetMonth, billingCycle],
     queryFn: async () => {
       const accessToken = await getCrmAccessToken();
-      return (await fnOverview({
+      const res = (await fnOverview({
         data: { accessToken, targetMonth, billingCycle },
-      })) as RenewalOverviewData;
+      })) as RenewalOverviewData | null | undefined;
+      if (!res || typeof res !== "object" || !res.config || !Array.isArray(res.groups)) {
+        throw new Error(
+          "El servidor no devolvió los datos de Supabase (respuesta inválida del backend /_serverFn). Verifica que el backend esté desplegado y conectado.",
+        );
+      }
+      return res;
     },
     staleTime: 60_000,
     retry: false,
@@ -167,22 +174,32 @@ export function CrmRenewalSchedulerPanel() {
       setBillingCycle(resolvedCycle);
       setCycleInitialized(true);
     }
-  }, [overviewQuery.data?.config, cycleInitialized]);
+  }, [overviewQuery.data?.config, overviewQuery.dataUpdatedAt, cycleInitialized]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
       const accessToken = await getCrmAccessToken();
-      return (await fnSave({
+      const res = (await fnSave({
         data: {
           accessToken,
           ...form,
           days_before_renewal: Number(form.days_before_renewal),
           send_hour: Number(form.send_hour),
         },
-      })) as { config: RenewalBillingConfig; warning?: string };
+      })) as { config: RenewalBillingConfig; warning?: string } | null | undefined;
+      if (!res || typeof res !== "object" || !res.config) {
+        throw new Error(
+          "El servidor no confirmó el guardado en Supabase (respuesta inválida del backend /_serverFn).",
+        );
+      }
+      return res;
     },
     onSuccess: (res) => {
       setBillingCycle(form.billing_cycle);
+      queryClient.setQueryData<RenewalOverviewData>(
+        ["renewal-invoicing-overview", targetMonth, form.billing_cycle],
+        (prev) => (prev ? { ...prev, config: res.config } : prev),
+      );
       if (res?.warning) {
         toast.warning(res.warning);
       } else {
@@ -306,6 +323,11 @@ export function CrmRenewalSchedulerPanel() {
 
         {data?.envStatus ? (
           <div className="flex flex-wrap gap-2 text-xs">
+            {data.envStatus.supabaseServiceRoleConfigured === false ? (
+              <Badge variant="destructive">
+                Supabase admin: Falta SUPABASE_SERVICE_ROLE_KEY (RLS oculta reglas)
+              </Badge>
+            ) : null}
             <Badge variant={data.envStatus.factyConfigured ? "default" : "destructive"}>
               Facty CFDI: {data.envStatus.factyConfigured ? "Listo" : "Falta FACTY_API_KEY"}
             </Badge>
@@ -317,6 +339,18 @@ export function CrmRenewalSchedulerPanel() {
               Seguridad cron:{" "}
               {data.envStatus.cronSecretConfigured ? "Configurada" : "Falta CRON_SECRET"}
             </Badge>
+          </div>
+        ) : null}
+
+        {data?.envStatus?.supabaseServiceRoleConfigured === false ? (
+          <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-foreground">
+            <AlertTriangle className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
+            <p>
+              El servidor no tiene configurada la clave{" "}
+              <span className="font-mono">SUPABASE_SERVICE_ROLE_KEY</span>. Por seguridad (RLS),
+              Supabase oculta <span className="font-mono">renewal_billing_config</span> y las
+              ejecuciones del cron hasta configurarla en el entorno del backend.
+            </p>
           </div>
         ) : null}
       </section>
