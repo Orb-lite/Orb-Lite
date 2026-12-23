@@ -22,8 +22,9 @@ import {
   Clock3,
   FileSpreadsheet,
 } from "lucide-react";
+import { toast } from "sonner";
 import { assistantChat, assistantExecuteProcess } from "@/lib/assistant.functions";
-import type { AssistantProcessData, RequirementsAnalysis } from "@/lib/assistant.server";
+import type { AssistantProcessData, AssistantResponse, RequirementsAnalysis } from "@/lib/assistant.server";
 
 export function GreenDotAvatar({
   size = "md",
@@ -245,25 +246,59 @@ export function AssistantChat() {
 
     try {
       const history = messages
-        .filter((m) => m.id !== "welcome")
+        .filter((m) => !m.id.startsWith("welcome"))
         .map((m) => ({ role: m.role, content: m.content }));
 
-      const res = await assistantChat({
-        data: {
-          message: textToSend,
-          history,
-        },
-      });
+      let res: AssistantResponse | null = null;
+
+      try {
+        const apiResp = await fetch("/api/public/assistant", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "chat",
+            message: textToSend,
+            history,
+          }),
+        });
+        if (apiResp.ok) {
+          const json = (await apiResp.json().catch(() => null)) as AssistantResponse | null;
+          if (json && typeof json.reply === "string" && json.reply.trim().length > 0) {
+            res = json;
+          }
+        }
+      } catch {
+        // Fallback a RPC serverFn si el endpoint directo no responde
+      }
+
+      if (!res) {
+        const rpcRes = (await assistantChat({
+          data: {
+            message: textToSend,
+            history,
+          },
+        })) as AssistantResponse | null;
+        if (rpcRes && typeof rpcRes === "object") {
+          res = rpcRes;
+        }
+      }
+
+      const replyText =
+        typeof res?.reply === "string" && res.reply.trim().length > 0
+          ? res.reply.trim()
+          : res?.process
+            ? `He preparado el formulario de ${res.process.title}.`
+            : "No se pudo obtener una respuesta válida del asistente. Intenta de nuevo.";
 
       const assistantMsg: Message = {
         id: (Date.now() + 1).toString(),
         role: "assistant",
-        content: res.reply,
-        process: res.process ?? null,
+        content: replyText,
+        process: res?.process ?? null,
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
-    } catch (err: any) {
+    } catch {
       setMessages((prev) => [
         ...prev,
         {
@@ -323,12 +358,38 @@ export function AssistantChat() {
   const handleExecuteProcess = async (msgId: string, processData: AssistantProcessData) => {
     setIsLoading(true);
     try {
-      const result = await assistantExecuteProcess({
-        data: {
-          processId: processData.id,
-          fields: processData.fields,
-        },
-      });
+      let result: Message["executedResult"] = null;
+
+      try {
+        const apiResp = await fetch("/api/public/assistant", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "execute",
+            processId: processData.id,
+            fields: processData.fields,
+          }),
+        });
+        const json = await apiResp.json().catch(() => null);
+        if (apiResp.ok && json?.ok) {
+          result = json;
+        } else if (json?.error) {
+          throw new Error(json.error);
+        }
+      } catch (apiErr: any) {
+        if (apiErr?.message && apiErr.message !== "Failed to fetch") {
+          throw apiErr;
+        }
+      }
+
+      if (!result) {
+        result = await assistantExecuteProcess({
+          data: {
+            processId: processData.id,
+            fields: processData.fields,
+          },
+        });
+      }
 
       setMessages((prev) =>
         prev.map((msg) => {
@@ -340,7 +401,7 @@ export function AssistantChat() {
         }),
       );
     } catch (err: any) {
-      alert(`No se pudo ejecutar el proceso: ${err.message || "Error desconocido"}`);
+      toast.error(`No se pudo ejecutar el proceso: ${err?.message || "Error desconocido"}`);
     } finally {
       setIsLoading(false);
     }
@@ -442,7 +503,12 @@ export function AssistantChat() {
                       : "rounded-tl-xs border border-slate-800 bg-slate-900/90 text-slate-200"
                   }`}
                 >
-                  <p className="whitespace-pre-line text-xs">{msg.content}</p>
+                  <p className="whitespace-pre-line text-xs">
+                    {msg.content?.trim() ||
+                      (msg.process
+                        ? `He preparado el formulario de ${msg.process.title}.`
+                        : "Respuesta recibida.")}
+                  </p>
 
                   {/* Proceso y Formulario Interactivo */}
                   {msg.process && (

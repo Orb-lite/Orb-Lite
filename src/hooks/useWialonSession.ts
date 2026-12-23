@@ -1,4 +1,4 @@
-﻿import * as React from "react";
+import * as React from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { wialonLogout, wialonPing } from "@/lib/wialon.functions";

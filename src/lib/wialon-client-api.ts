@@ -131,6 +131,12 @@ export async function clientFetchUnits(
   return { units: [], detectedHost: host };
 }
 
+export type ClientZonePoint = {
+  lat: number;
+  lon: number;
+  radius: number;
+};
+
 export type ClientZone = {
   id: number;
   resourceId: number;
@@ -140,7 +146,7 @@ export type ClientZone = {
   color: string;
   center?: [number, number];
   radius?: number;
-  points?: Array<[number, number]>;
+  points: ClientZonePoint[];
   min_y?: number;
   min_x?: number;
   max_y?: number;
@@ -184,27 +190,44 @@ export async function clientFetchGeofences(
             for (const z of Object.values(item.zl) as any[]) {
               if (!z || !z.id) continue;
               const hexColor = z.c ? `#${(z.c & 0xffffff).toString(16).padStart(6, "0")}` : "#92d700";
+              const cenY = Number(z.b?.cen_y ?? z.p?.[0]?.y ?? 20.6736);
+              const cenX = Number(z.b?.cen_x ?? z.p?.[0]?.x ?? -103.344);
               const center: [number, number] = [
-                z.b?.cen_y ?? z.p?.[0]?.y ?? 20.6736,
-                z.b?.cen_x ?? z.p?.[0]?.x ?? -103.344,
+                Number.isFinite(cenY) ? cenY : 20.6736,
+                Number.isFinite(cenX) ? cenX : -103.344,
               ];
-              const radius = z.p?.[0]?.r ?? (z.t === 3 ? 100 : 100);
-              let points: Array<[number, number]> = Array.isArray(z.p) && z.p.length > 0
-                ? z.p.map((pt: any) => [pt.y ?? pt.lat, pt.x ?? pt.lon] as [number, number])
+              const radiusNum = Number(z.p?.[0]?.r ?? (z.t === 3 ? 100 : 100));
+              const radius = Number.isFinite(radiusNum) ? radiusNum : 100;
+
+              let points: ClientZonePoint[] = Array.isArray(z.p)
+                ? z.p
+                    .map((pt: any) => ({
+                      lat: Number(pt?.y ?? pt?.lat),
+                      lon: Number(pt?.x ?? pt?.lon),
+                      radius: Number.isFinite(Number(pt?.r ?? pt?.radius))
+                        ? Number(pt?.r ?? pt?.radius)
+                        : radius,
+                    }))
+                    .filter((pt: ClientZonePoint) => Number.isFinite(pt.lat) && Number.isFinite(pt.lon))
                 : [];
 
               if (points.length === 0) {
                 if (z.t === 3) {
-                  points = [[center[0], center[1]]];
-                } else if (z.b?.min_y != null && z.b?.min_x != null && z.b?.max_y != null && z.b?.max_x != null) {
+                  points = [{ lat: center[0], lon: center[1], radius }];
+                } else if (
+                  Number.isFinite(Number(z.b?.min_y)) &&
+                  Number.isFinite(Number(z.b?.min_x)) &&
+                  Number.isFinite(Number(z.b?.max_y)) &&
+                  Number.isFinite(Number(z.b?.max_x))
+                ) {
                   points = [
-                    [z.b.min_y, z.b.min_x],
-                    [z.b.min_y, z.b.max_x],
-                    [z.b.max_y, z.b.max_x],
-                    [z.b.max_y, z.b.min_x],
+                    { lat: Number(z.b.min_y), lon: Number(z.b.min_x), radius: 0 },
+                    { lat: Number(z.b.min_y), lon: Number(z.b.max_x), radius: 0 },
+                    { lat: Number(z.b.max_y), lon: Number(z.b.max_x), radius: 0 },
+                    { lat: Number(z.b.max_y), lon: Number(z.b.min_x), radius: 0 },
                   ];
                 } else {
-                  points = [[center[0], center[1]]];
+                  points = [{ lat: center[0], lon: center[1], radius }];
                 }
               }
 
@@ -648,4 +671,119 @@ export async function clientDirectDeleteGeofence(
     } catch {}
   }
   return false;
+}
+
+/**
+ * Fallback directo en el navegador para geocodificar una dirección o coordenadas
+ */
+export async function clientDirectGeocode(
+  query: string,
+): Promise<{ query: string; label: string; lat: number; lon: number }> {
+  const trimmed = query.trim();
+  const { smartGeocode } = await import("./geocoding");
+  const res = await smartGeocode(trimmed);
+  return {
+    query: trimmed,
+    label: res.label || trimmed,
+    lat: res.lat,
+    lon: res.lon,
+  };
+}
+
+function haversineMetersClient(a: { lat: number; lon: number }, b: { lat: number; lon: number }) {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(b.lat - a.lat);
+  const dLon = toRad(b.lon - a.lon);
+  const lat1 = toRad(a.lat);
+  const lat2 = toRad(b.lat);
+  const sinDLat = Math.sin(dLat / 2);
+  const sinDLon = Math.sin(dLon / 2);
+  const h = sinDLat * sinDLat + Math.cos(lat1) * Math.cos(lat2) * sinDLon * sinDLon;
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+/**
+ * Fallback directo en el navegador para planificar ruta con OSRM público y respaldo geométrico
+ */
+export async function clientDirectPlanRoute({
+  locations,
+  returnToOrigin,
+}: {
+  locations: Array<{ query?: string; label: string; lat: number; lon: number }>;
+  returnToOrigin: boolean;
+}) {
+  const valid = locations.filter((l) => Number.isFinite(l.lat) && Number.isFinite(l.lon));
+  if (valid.length < 2) {
+    throw new Error("Se requieren al menos dos ubicaciones válidas para trazar la ruta.");
+  }
+
+  const origin = valid[0]!;
+  const destinations = valid.slice(1);
+  const remaining = [...destinations];
+  const ordered = [origin];
+  while (remaining.length > 0) {
+    const last = ordered[ordered.length - 1]!;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const d = haversineMetersClient(last, remaining[i]!);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    ordered.push(remaining.splice(bestIdx, 1)[0]!);
+  }
+
+  const stops = ordered.map((stop, idx) => ({
+    order: idx,
+    label: stop.label || stop.query || `Parada ${idx + 1}`,
+    lat: stop.lat,
+    lon: stop.lon,
+    isOrigin: idx === 0,
+  }));
+
+  const sequence = returnToOrigin ? [...ordered, origin] : ordered;
+  let points: Array<{ lat: number; lon: number }> = sequence.map((s) => ({ lat: s.lat, lon: s.lon }));
+  let distanceMeters = 0;
+  let durationSeconds = 0;
+
+  try {
+    const coords = sequence.map((s) => `${s.lon},${s.lat}`).join(";");
+    const res = await fetch(
+      `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`,
+    );
+    if (res.ok) {
+      const data = (await res.json()) as any;
+      const route = data?.routes?.[0];
+      if (route?.geometry?.coordinates && Array.isArray(route.geometry.coordinates)) {
+        const osrmPts = route.geometry.coordinates
+          .map((c: [number, number]) => ({ lat: Number(c[1]), lon: Number(c[0]) }))
+          .filter((p: { lat: number; lon: number }) => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+        if (osrmPts.length >= 2) {
+          points = osrmPts;
+          distanceMeters = Number(route.distance) || 0;
+          durationSeconds = Number(route.duration) || 0;
+        }
+      }
+    }
+  } catch {
+    // Usar trazado directo si OSRM no responde
+  }
+
+  if (distanceMeters <= 0) {
+    for (let i = 1; i < sequence.length; i++) {
+      distanceMeters += haversineMetersClient(sequence[i - 1]!, sequence[i]!);
+    }
+    durationSeconds = Math.round(distanceMeters / 11); // ~40 km/h promedio urbano
+  }
+
+  return {
+    points,
+    distanceMeters,
+    durationSeconds,
+    stops,
+    returnToOrigin,
+  };
 }

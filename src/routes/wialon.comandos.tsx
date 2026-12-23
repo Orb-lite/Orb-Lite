@@ -27,8 +27,7 @@ import {
 } from "lucide-react";
 import { WialonGuard } from "@/components/wialon-guard";
 import type { WialonSession } from "@/lib/wialon-session";
-import { wialonUnits } from "@/lib/wialon.functions";
-import { fetchReliableUnits } from "@/lib/wialon-client-api";
+import { useWialonUnitsData } from "@/hooks/useWialonUnits";
 import {
   wialonGetUnitCommands,
   wialonSaveUnitCommand,
@@ -70,7 +69,6 @@ export const Route = createFileRoute("/wialon/comandos")({
 
 function WialonComandosView({ session }: { session: WialonSession }) {
   const queryClient = useQueryClient();
-  const fetchUnits = useServerFn(wialonUnits);
   const getCommandsFn = useServerFn(wialonGetUnitCommands);
   const saveCommandFn = useServerFn(wialonSaveUnitCommand);
   const deleteCommandFn = useServerFn(wialonDeleteUnitCommand);
@@ -101,13 +99,11 @@ function WialonComandosView({ session }: { session: WialonSession }) {
   const [formError, setFormError] = React.useState<string | null>(null);
 
   // Consulta de unidades disponibles en la cuenta
-  const unitsQuery = useQuery({
-    queryKey: ["wialon-units", session.sid, session.host],
-    queryFn: () => fetchReliableUnits({ session, fetchUnitsServerFn: fetchUnits }),
-    staleTime: 30000,
-  });
-
-  const units = unitsQuery.data?.units ?? [];
+  const {
+    units,
+    isFetching: unitsFetching,
+    refetch: refetchUnits,
+  } = useWialonUnitsData(session);
 
   // Leer parámetro unitId de la URL si se provee
   React.useEffect(() => {
@@ -356,11 +352,11 @@ function WialonComandosView({ session }: { session: WialonSession }) {
               Equipos Disponibles ({units.length})
             </h3>
             <button
-              onClick={() => void unitsQuery.refetch()}
+              onClick={() => void refetchUnits()}
               className="text-xs text-muted-foreground hover:text-primary"
               title="Actualizar unidades"
             >
-              <RefreshCw className={`size-3.5 ${unitsQuery.isFetching ? "animate-spin" : ""}`} />
+              <RefreshCw className={`size-3.5 ${unitsFetching ? "animate-spin" : ""}`} />
             </button>
           </div>
 

@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 
 export type AssistantProcessId =
   | "renewal"
@@ -137,8 +137,11 @@ PROCESOS QUE PUEDES EJECUTAR:
 
 DIRECTRICES:
 - Habla siempre en español mexicano, profesional, ágil y servicial.
+- Distingue con precisión entre "smart_route" (planificar rutas, punto de salida, múltiples destinos, paradas, plazas o puntos a recorrer) y "route_share" (solo cuando piden generar un enlace/link de rastreo en vivo de un vehículo para un correo/cliente).
+- Si el usuario solicita recorrer zonas o conjuntos de lugares (por ejemplo "las 20 plazas más grandes de Guadalajara, Zapopan y ZMG"), genera en "destinations" la lista concreta de lugares reales separados por salto de línea (\n) para que queden listos en el Planificador Inteligente de Rutas, junto con su "originAddress" y un "routeName" descriptivo.
 - Si el usuario menciona datos suficientes para un proceso (por ejemplo: "quiero registrar un cliente llamado Juan Pérez con tel 3312345678"), extrae todos los datos que puedas, genera el proceso en la respuesta y pregúntale por los que falten o confirma si desea enviarlo.
 - Si solo pide ayuda con un proceso (ej. "quiero renovar un gps"), pregúntale los datos clave y dale el formulario prellenado para que pueda llenarlo conversando o directamente en pantalla.
+- "reply" SIEMPRE debe contener texto claro y útil en español (nunca vacío).
 - Devuelve SIEMPRE tu respuesta en formato JSON estrictamente válido que coincida con el schema requerido.
 `;
 
@@ -1101,7 +1104,105 @@ function localRuleFallback(
     };
   }
 
-  // 4. Compartir Ruta / Seguimiento
+  const lastAssistantText =
+    [...history]
+      .reverse()
+      .find((h) => h.role === "assistant")
+      ?.content?.toLowerCase() ?? "";
+  const inSmartRouteContext =
+    lastAssistantText.includes("planificador inteligente") ||
+    lastAssistantText.includes("punto de salida") ||
+    lastAssistantText.includes("punto de partida");
+
+  // 4. Planificador Inteligente de Rutas (prioritario sobre compartir enlace si habla de planificar/salida/destinos/recorrer)
+  if (
+    lower.includes("planifi") ||
+    lower.includes("plazas") ||
+    lower.includes("destinos") ||
+    lower.includes("punto de salida") ||
+    lower.includes("estoy en ") ||
+    lower.includes("salgo de ") ||
+    (lower.includes("ruta") &&
+      (lower.includes("optimi") ||
+        lower.includes("salida") ||
+        lower.includes("destino") ||
+        lower.includes("punto") ||
+        lower.includes("recorr"))) ||
+    (inSmartRouteContext && (lower.includes("recorr") || lower.includes("av ") || lower.includes("calle ") || lower.includes(",")))
+  ) {
+    let originAddress = "";
+    const originMatch = message.match(
+      /(?:estoy en|salgo de|punto de salida(?:\s*(?:es|en|:))?|salida en|origen(?:\s*(?:es|en|:))?|desde)\s+([^.\n]+?)(?=(?:\s+y\s+recorr|\s+con\s+destino|\s+para\s+recorr|\s+hacia\s+|$))/i,
+    );
+    if (originMatch?.[1]) {
+      originAddress = originMatch[1].trim().replace(/[,.;]+$/, "");
+    }
+
+    let destinations = "";
+    if (
+      lower.includes("plaza") &&
+      (lower.includes("guadalajara") || lower.includes("zapopan") || lower.includes("zmg"))
+    ) {
+      destinations = [
+        "Andares, Zapopan, Jalisco",
+        "La Perla, Zapopan, Jalisco",
+        "Galerías Guadalajara, Zapopan, Jalisco",
+        "Plaza del Sol, Zapopan, Jalisco",
+        "Plaza Patria, Zapopan, Jalisco",
+        "Midtown Jalisco, Guadalajara, Jalisco",
+        "La Gran Plaza Fashion Mall, Zapopan, Jalisco",
+        "Punto Sur, Tlajomulco de Zúñiga, Jalisco",
+        "Fórum Tlaquepaque, San Pedro Tlaquepaque, Jalisco",
+        "Galerías Santa Anita, Tlajomulco de Zúñiga, Jalisco",
+        "Real Center, Zapopan, Jalisco",
+        "Terraza Belenes, Zapopan, Jalisco",
+        "Plaza Ciudadela, Zapopan, Jalisco",
+        "Gran Terraza Oblatos, Guadalajara, Jalisco",
+        "Plaza Independencia, Guadalajara, Jalisco",
+        "Plaza Las Torres, Guadalajara, Jalisco",
+        "Centro Sur, San Pedro Tlaquepaque, Jalisco",
+        "Plaza Altea Río Nilo, Tonalá, Jalisco",
+        "Pabellón Zapopan, Zapopan, Jalisco",
+        "La Gourmetería, Tlajomulco de Zúñiga, Jalisco",
+      ].join("\n");
+    } else {
+      const destMatch = message.match(
+        /(?:destinos?(?:\s*(?:son|en|:))?|recorrer[eé]?|visitar[eé]?|hacia)\s+(.+)$/i,
+      );
+      if (destMatch?.[1] && destMatch[1].trim().length > 3) {
+        destinations = destMatch[1].trim();
+      }
+    }
+
+    const values = {
+      creationMethod: "Direcciones escritas",
+      originAddress,
+      destinations,
+      returnToOrigin: "true",
+      routeName: originAddress && destinations ? "Circuito Plazas ZMG" : "",
+    };
+
+    const analysis = analyzeProcessRequirements("smart_route", values);
+    return {
+      reply: analysis.isReady
+        ? "He cargado tu punto de salida y los destinos en el **Planificador Inteligente de Rutas**. Revisa el formulario y presiona el botón para abrir la ruta optimizada en Wialon:"
+        : "He preparado el **Planificador Inteligente de Rutas**. Indica tu punto de partida y destinos para trazar y optimizar el recorrido en Wialon:",
+      process: {
+        id: "smart_route",
+        title: "Planificador Inteligente de Rutas",
+        description: "Optimiza trayectos, calcula kilometraje y traza paradas en Wialon.",
+        readyToSubmit: analysis.isReady,
+        fields: values,
+        fieldDefinitions: getFieldDefinitions("smart_route", values),
+        requirementsAnalysis: analysis,
+        missingPrompt: analysis.isReady
+          ? null
+          : "Indica el punto de salida y al menos una dirección de destino.",
+      },
+    };
+  }
+
+  // 5. Compartir Ruta / Seguimiento
   if (
     lower.includes("compartir") ||
     lower.includes("enlace") ||
@@ -1128,40 +1229,6 @@ function localRuleFallback(
         fieldDefinitions: getFieldDefinitions("route_share", values),
         requirementsAnalysis: analysis,
         missingPrompt: "¿Qué unidad deseas compartir y qué correo recibirá los avisos?",
-      },
-    };
-  }
-
-  // 5. Planificador Inteligente de Rutas
-  if (
-    lower.includes("planifi") ||
-    (lower.includes("ruta") &&
-      (lower.includes("optimi") ||
-        lower.includes("salida") ||
-        lower.includes("destino") ||
-        lower.includes("punto")))
-  ) {
-    const values = {
-      creationMethod: "Direcciones escritas",
-      originAddress: "",
-      destinations: "",
-      returnToOrigin: "true",
-      routeName: "",
-    };
-
-    const analysis = analyzeProcessRequirements("smart_route", values);
-    return {
-      reply:
-        "He preparado el **Planificador Inteligente de Rutas**. Puedes ingresar tu punto de partida y destinos para trazar y optimizar el recorrido en Wialon:",
-      process: {
-        id: "smart_route",
-        title: "Planificador Inteligente de Rutas",
-        description: "Optimiza trayectos, calcula kilometraje y traza paradas en Wialon.",
-        readyToSubmit: analysis.isReady,
-        fields: values,
-        fieldDefinitions: getFieldDefinitions("smart_route", values),
-        requirementsAnalysis: analysis,
-        missingPrompt: "Indica el punto de salida y al menos una dirección de destino.",
       },
     };
   }
@@ -1338,86 +1405,90 @@ export async function processAssistantMessage(
       .join("\n\n");
     const currentPrompt = `${conversationTurns ? `HISTORIAL DE LA CONVERSACIÓN:\n${conversationTurns}\n\n` : ""}MENSAJE DEL USUARIO AHORA:\n${message}`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: currentPrompt,
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
+    const interaction = await ai.interactions.create({
+      model: "gemini-4-hydrogen",
+      input: currentPrompt,
+      system_instruction: SYSTEM_INSTRUCTION,
+      store: false,
+      generation_config: {
+        thinking_level: "low",
+      },
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: {
+          type: "object",
           properties: {
             reply: {
-              type: Type.STRING,
-              description: "Mensaje explicativo y cortés para el usuario en español",
+              type: "string",
+              description: "Mensaje explicativo y cortés para el usuario en español (nunca vacío)",
             },
             processId: {
-              type: Type.STRING,
+              type: "string",
               description:
-                "Uno de: renewal, crm_customer, demo_request, route_share, smart_route, geofence, unit_history, wialon_report, quick_quote, o null si solo es charla general",
+                "Uno de: renewal, crm_customer, demo_request, route_share, smart_route, geofence, unit_history, wialon_report, quick_quote, o vacío si solo es charla general",
             },
             processTitle: {
-              type: Type.STRING,
+              type: "string",
               description: "Título corto del proceso",
             },
             extractedFields: {
-              type: Type.OBJECT,
+              type: "object",
               description: "Objeto clave-valor con todos los campos extraídos o predefinidos",
               properties: {
-                platform: { type: Type.STRING },
-                renewalPeriod: { type: Type.STRING },
-                renewalDate: { type: Type.STRING },
-                unitName: { type: Type.STRING },
-                imei: { type: Type.STRING },
-                iccid: { type: Type.STRING },
-                simPhone: { type: Type.STRING },
-                customerName: { type: Type.STRING },
-                customerEmail: { type: Type.STRING },
-                customerPhone: { type: Type.STRING },
-                customerNumber: { type: Type.STRING },
-                amount: { type: Type.NUMBER },
-                status: { type: Type.STRING },
-                fullName: { type: Type.STRING },
-                phone: { type: Type.STRING },
-                email: { type: Type.STRING },
-                company: { type: Type.STRING },
-                city: { type: Type.STRING },
-                state: { type: Type.STRING },
-                notes: { type: Type.STRING },
-                firstName: { type: Type.STRING },
-                lastName: { type: Type.STRING },
-                units: { type: Type.STRING },
-                message: { type: Type.STRING },
-                reportEmail: { type: Type.STRING },
-                durationHours: { type: Type.STRING },
-                clientNotes: { type: Type.STRING },
-                name: { type: Type.STRING },
-                resourceName: { type: Type.STRING },
-                type: { type: Type.STRING },
-                radiusMeters: { type: Type.NUMBER },
-                centerCoordinates: { type: Type.STRING },
-                color: { type: Type.STRING },
-                creationMethod: { type: Type.STRING },
-                originAddress: { type: Type.STRING },
-                destinations: { type: Type.STRING },
-                returnToOrigin: { type: Type.STRING },
-                routeName: { type: Type.STRING },
-                from: { type: Type.STRING },
-                to: { type: Type.STRING },
-                unitName: { type: Type.STRING },
-                template: { type: Type.STRING },
-                equipmentType: { type: Type.STRING },
-                quantity: { type: Type.NUMBER },
-                contactName: { type: Type.STRING },
+                platform: { type: "string" },
+                renewalPeriod: { type: "string" },
+                renewalDate: { type: "string" },
+                unitName: { type: "string" },
+                imei: { type: "string" },
+                iccid: { type: "string" },
+                simPhone: { type: "string" },
+                customerName: { type: "string" },
+                customerEmail: { type: "string" },
+                customerPhone: { type: "string" },
+                customerNumber: { type: "string" },
+                amount: { type: "number" },
+                status: { type: "string" },
+                fullName: { type: "string" },
+                phone: { type: "string" },
+                email: { type: "string" },
+                company: { type: "string" },
+                city: { type: "string" },
+                state: { type: "string" },
+                notes: { type: "string" },
+                firstName: { type: "string" },
+                lastName: { type: "string" },
+                units: { type: "string" },
+                message: { type: "string" },
+                reportEmail: { type: "string" },
+                durationHours: { type: "string" },
+                clientNotes: { type: "string" },
+                name: { type: "string" },
+                resourceName: { type: "string" },
+                type: { type: "string" },
+                radiusMeters: { type: "number" },
+                centerCoordinates: { type: "string" },
+                color: { type: "string" },
+                creationMethod: { type: "string" },
+                originAddress: { type: "string" },
+                destinations: { type: "string" },
+                returnToOrigin: { type: "string" },
+                routeName: { type: "string" },
+                from: { type: "string" },
+                to: { type: "string" },
+                template: { type: "string" },
+                equipmentType: { type: "string" },
+                quantity: { type: "number" },
+                contactName: { type: "string" },
               },
             },
             readyToSubmit: {
-              type: Type.BOOLEAN,
+              type: "boolean",
               description: "true si se tienen los datos esenciales para enviar a la API",
             },
             missingPrompt: {
-              type: Type.STRING,
-              description: "Pregunta corta si falta algún dato crítico, o null",
+              type: "string",
+              description: "Pregunta corta si falta algún dato crítico",
             },
           },
           required: ["reply"],
@@ -1425,7 +1496,17 @@ export async function processAssistantMessage(
       },
     });
 
-    const parsed = JSON.parse(response.text?.trim() || "{}");
+    const rawText = (interaction.output_text ?? "")
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+
+    if (!rawText) {
+      return localRuleFallback(message, history);
+    }
+
+    const parsed = JSON.parse(rawText) as Record<string, any>;
     const validIds: AssistantProcessId[] = [
       "renewal",
       "crm_customer",
@@ -1438,27 +1519,42 @@ export async function processAssistantMessage(
       "quick_quote",
     ];
 
+    const normalizedReply =
+      typeof parsed.reply === "string" && parsed.reply.trim().length > 0
+        ? parsed.reply.trim()
+        : "";
+
     if (parsed.processId && validIds.includes(parsed.processId as AssistantProcessId)) {
       const pId = parsed.processId as AssistantProcessId;
-      const fields = parsed.extractedFields || {};
-      const analysis = analyzeProcessRequirements(pId, fields);
+      const rawFields =
+        parsed.extractedFields && typeof parsed.extractedFields === "object"
+          ? { ...parsed.extractedFields }
+          : {};
+      if (Array.isArray(rawFields.destinations)) {
+        rawFields.destinations = rawFields.destinations.join("\n");
+      }
+      const analysis = analyzeProcessRequirements(pId, rawFields);
       return {
-        reply: parsed.reply || "He preparado el proceso solicitado.",
+        reply: normalizedReply || "He preparado el formulario del proceso solicitado.",
         process: {
           id: pId,
           title: parsed.processTitle || "Proceso de Plataforma",
           description: "Generado por Asistente ORB-LITE",
           readyToSubmit: analysis.isReady,
-          fields,
-          fieldDefinitions: getFieldDefinitions(pId, fields),
+          fields: rawFields,
+          fieldDefinitions: getFieldDefinitions(pId, rawFields),
           requirementsAnalysis: analysis,
           missingPrompt: parsed.missingPrompt || null,
         },
       };
     }
 
+    if (!normalizedReply) {
+      return localRuleFallback(message, history);
+    }
+
     return {
-      reply: parsed.reply || "Estoy a tu servicio para cualquier operación en ORB-LITE.",
+      reply: normalizedReply,
       process: null,
     };
   } catch (error) {

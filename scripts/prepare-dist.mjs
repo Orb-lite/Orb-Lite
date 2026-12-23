@@ -281,5 +281,8 @@ import "./server/index.mjs";
   console.log("[prepare-dist] Build artifacts successfully prepared for AI Studio, Vercel, and Cloudflare!");
 }
 
-prepareDist();
+import { fileURLToPath } from "node:url";
 
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  prepareDist();
+}

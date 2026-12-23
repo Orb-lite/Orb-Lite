@@ -8,8 +8,6 @@
 import path from "node:path";
 import { loadEnv } from "vite";
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
-// @ts-ignore - build-time ESM script without root declaration
-import { prepareDist } from "./scripts/prepare-dist.mjs";
 
 // Server routes need non-VITE_ env vars; load them into
 // process.env for server-side code only. Never expose these via envDefine.
@@ -49,16 +47,6 @@ export default defineConfig({
               tsconfigPaths: true,
             },
           };
-        },
-      },
-      {
-        name: "orb-prepare-dist-plugin",
-        closeBundle() {
-          try {
-            prepareDist();
-          } catch (e) {
-            console.warn("[orb-prepare-dist-plugin] Error during closeBundle:", e);
-          }
         },
       },
     ],

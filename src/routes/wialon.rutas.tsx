@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import { WialonGuard } from "@/components/wialon-guard";
 import { PlatformHeader } from "@/components/wialon/PlatformHeader";
 import type { DrawingPoint, MapAddressPoint, MapGeofence } from "@/components/wialon-map";
+import { useWialonUnitsData } from "@/hooks/useWialonUnits";
 
 const WialonMap = React.lazy(() => import("@/components/wialon-map"));
 import { shareUserRoute, getReportEmails } from "@/lib/route-share.functions";
@@ -39,8 +40,6 @@ import {
   wialonGeofences,
   wialonPlanRoute,
   wialonLogisticsRoutes,
-  wialonUnits,
-  type WialonUnit,
   type WialonLogisticsRoute,
   type WialonGeocodedAddress,
   type WialonPlannedRoutePoint,
@@ -50,11 +49,77 @@ import {
 import type { WialonSession } from "@/lib/wialon-session";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  fetchReliableUnits,
   fetchReliableUserRoutes,
   fetchReliableGeofences,
   clientDirectDeleteGeofence,
 } from "@/lib/wialon-client-api";
+
+class MapErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  override componentDidCatch(error: unknown) {
+    console.error("[RutasView] Error en WialonMap:", error);
+  }
+  override render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex h-[480px] flex-col items-center justify-center gap-3 rounded-lg border border-border/60 bg-card/40 p-6 text-center">
+          <p className="text-sm font-semibold text-foreground">
+            No se pudo renderizar el mapa interactivo en este navegador.
+          </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false })}
+            className="rounded-md border border-primary px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/10"
+          >
+            Reintentar carga del mapa
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function normalizeRoutePoints(
+  raw: unknown,
+  fallbackRadius = 0,
+): Array<{ lat: number; lon: number; radius: number }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ lat: number; lon: number; radius: number }> = [];
+  for (const pt of raw) {
+    if (Array.isArray(pt) && pt.length >= 2) {
+      const lat = Number(pt[0]);
+      const lon = Number(pt[1]);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        out.push({ lat, lon, radius: fallbackRadius });
+      }
+    } else if (pt && typeof pt === "object") {
+      const p = pt as Record<string, unknown>;
+      const lat = Number(p["lat"] ?? p["y"]);
+      const lon = Number(p["lon"] ?? p["x"]);
+      const radius = Number(p["radius"] ?? p["r"] ?? fallbackRadius);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        out.push({ lat, lon, radius: Number.isFinite(radius) ? radius : fallbackRadius });
+      }
+    }
+  }
+  return out;
+}
+
+function normalizeMarkerPoints(raw: unknown): Array<{ lat: number; lon: number }> | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const pts = normalizeRoutePoints(raw).map(({ lat, lon }) => ({ lat, lon }));
+  return pts.length > 0 ? pts : undefined;
+}
 
 export const Route = createFileRoute("/wialon/rutas")({
   head: () => ({
@@ -165,7 +230,6 @@ function buildWazeUrl(stop: WialonPlannedRouteStop) {
 
 function RutasView({ session }: { session: WialonSession }) {
   const fetchGeofences = useServerFn(wialonGeofences);
-  const fetchUnits = useServerFn(wialonUnits);
   const createRoute = useServerFn(wialonCreateRoute);
   const deleteRoute = useServerFn(wialonDeleteGeofence);
   const geocodeAddresses = useServerFn(wialonGeocodeAddresses);
@@ -205,12 +269,22 @@ function RutasView({ session }: { session: WialonSession }) {
   const [message, setMessage] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
-  const unitsQuery = useQuery({
-    queryKey: ["wialon-units", session.sid, session.host],
-    queryFn: () => fetchReliableUnits({ session, fetchUnitsServerFn: fetchUnits }),
-    refetchInterval: 25000,
-  });
-  const units = unitsQuery.data?.units ?? [];
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const qOrigin = params.get("origin");
+    const qDest = params.get("dest");
+    if (qOrigin) setOrigin(qOrigin);
+    if (qDest) {
+      const parsedStops = qDest
+        .split(/\n|;|\|/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parsedStops.length > 0) setAddresses(parsedStops);
+    }
+  }, []);
+
+  const { units } = useWialonUnitsData(session);
 
   const userRoutesQuery = useQuery({
     queryKey: ["user-routes", session.userId],
@@ -261,23 +335,26 @@ function RutasView({ session }: { session: WialonSession }) {
   const selectedResourceId =
     resourceId ?? (filterResourceId !== "all" ? filterResourceId : (resources[0]?.id ?? null));
 
-  const userMapRoutes: MapGeofence[] = userRoutes.map((route) => ({
-    id: route.id,
-    name: route.name,
-    resource: `Mi cuenta (${session.userName || "Privada"})`,
-    type: 1,
-    color: ROUTE_COLOR,
-    points: route.points,
-    ...(route.routeStops?.length ? { markerPoints: route.routeStops } : {}),
-  }));
+  const userMapRoutes: MapGeofence[] = userRoutes.map((route) => {
+    const markerPoints = normalizeMarkerPoints(route.routeStops);
+    return {
+      id: route.id,
+      name: route.name,
+      resource: `Mi cuenta (${session.userName || "Privada"})`,
+      type: 1,
+      color: ROUTE_COLOR,
+      points: normalizeRoutePoints(route.points),
+      ...(markerPoints ? { markerPoints } : {}),
+    };
+  });
 
   const mapRoutes: MapGeofence[] = visibleRoutes.map((route) => ({
     id: route.id,
     name: route.name,
     resource: route.resource,
-    type: route.type,
+    type: (route.type === 1 || route.type === 2 || route.type === 3 ? route.type : 1) as 1 | 2 | 3,
     color: ROUTE_COLOR,
-    points: route.points,
+    points: normalizeRoutePoints(route.points),
   }));
   const plannedMapRoute: MapGeofence[] = plannedRoute
     ? [
@@ -287,31 +364,36 @@ function RutasView({ session }: { session: WialonSession }) {
           resource: "Planificador inteligente",
           type: 1,
           color: ROUTE_COLOR,
-          points: plannedRoute.points.map((point) => ({ ...point, radius: 0 })),
+          points: normalizeRoutePoints(plannedRoute.points),
           markerPoints: [],
         },
       ]
     : [];
   const logisticsMapRoutes: MapGeofence[] = logisticsRoutes
-    .filter((route) => shownLogisticsIds.has(route.id) && route.points.length > 0)
-    .map((route, index) => ({
-      id: -(index + 10),
-      name: route.name,
-      resource: "Wialon Logistics",
-      type: 1 as const,
-      color: ROUTE_COLOR,
-      points: route.points.map((point) => ({ ...point, radius: 0 })),
-      markerPoints: route.points,
-    }));
+    .filter((route) => shownLogisticsIds.has(route.id) && Array.isArray(route.points) && route.points.length > 0)
+    .map((route, index) => {
+      const normalized = normalizeRoutePoints(route.points);
+      return {
+        id: -(index + 10),
+        name: route.name,
+        resource: "Wialon Logistics",
+        type: 1 as const,
+        color: ROUTE_COLOR,
+        points: normalized,
+        markerPoints: normalized.map(({ lat, lon }) => ({ lat, lon })),
+      };
+    });
   const addressPoints: MapAddressPoint[] =
     inputMode === "addresses" || plannedRoute
-      ? geocodedAddresses.map((point, index) => ({
-          lat: point.lat,
-          lon: point.lon,
-          label: point.label,
-          order: point.isOrigin ? "S" : String(index),
-          isOrigin: point.isOrigin,
-        }))
+      ? geocodedAddresses
+          .filter((point) => Number.isFinite(Number(point.lat)) && Number.isFinite(Number(point.lon)))
+          .map((point, index) => ({
+            lat: Number(point.lat),
+            lon: Number(point.lon),
+            label: point.label,
+            order: point.isOrigin ? "S" : String(index),
+            isOrigin: point.isOrigin,
+          }))
       : [];
 
   function clearPlan(clearDraft = true) {
@@ -945,25 +1027,27 @@ function RutasView({ session }: { session: WialonSession }) {
           <ClientOnly
             fallback={<div className="h-[560px] rounded-lg border border-border/60 bg-card/40" />}
           >
-            <React.Suspense
-              fallback={<div className="h-[560px] rounded-lg border border-border/60 bg-card/40" />}
-            >
-              <WialonMap
-                units={showUnits ? units : []}
-                geofences={[
-                  ...userMapRoutes,
-                  ...mapRoutes,
-                  ...plannedMapRoute,
-                  ...logisticsMapRoutes,
-                ]}
-                focusId={focusedUnitId}
-                focusGeofenceId={focusedUserRouteId ?? focusedRouteId}
-                addressPoints={addressPoints}
-                drawMode={drawing ? "line" : null}
-                drawingResetKey={drawingResetKey}
-                onDraftChange={handleDraftChange}
-              />
-            </React.Suspense>
+            <MapErrorBoundary>
+              <React.Suspense
+                fallback={<div className="h-[560px] rounded-lg border border-border/60 bg-card/40" />}
+              >
+                <WialonMap
+                  units={showUnits ? units : []}
+                  geofences={[
+                    ...userMapRoutes,
+                    ...mapRoutes,
+                    ...plannedMapRoute,
+                    ...logisticsMapRoutes,
+                  ]}
+                  focusId={focusedUnitId}
+                  focusGeofenceId={focusedUserRouteId ?? focusedRouteId}
+                  addressPoints={addressPoints}
+                  drawMode={drawing ? "line" : null}
+                  drawingResetKey={drawingResetKey}
+                  onDraftChange={handleDraftChange}
+                />
+              </React.Suspense>
+            </MapErrorBoundary>
           </ClientOnly>
         </div>
 

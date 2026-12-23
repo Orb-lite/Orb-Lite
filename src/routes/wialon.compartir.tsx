@@ -28,8 +28,7 @@ import {
 } from "lucide-react";
 import { WialonGuard } from "@/components/wialon-guard";
 import { type WialonSession } from "@/lib/wialon-session";
-import { wialonUnits } from "@/lib/wialon.functions";
-import { clientFetchUnits } from "@/lib/wialon-client-api";
+import { useWialonUnitsData } from "@/hooks/useWialonUnits";
 import {
   createUnitShare,
   listUnitShares,
@@ -79,7 +78,6 @@ const PRESET_DURATIONS = [
 
 function WialonSharePage({ session }: { session: WialonSession }) {
   const queryClient = useQueryClient();
-  const fetchUnits = useServerFn(wialonUnits);
   const fetchShares = useServerFn(listUnitShares);
   const createShareFn = useServerFn(createUnitShare);
   const revokeShareFn = useServerFn(revokeUnitShare);
@@ -106,17 +104,15 @@ function WialonSharePage({ session }: { session: WialonSession }) {
   const [formError, setFormError] = React.useState<string | null>(null);
 
   // Queries
-  const unitsQuery = useQuery({
-    queryKey: ["wialon-units", session.sid, session.host],
-    queryFn: async () => {
-      try {
-        const res = await fetchUnits({ data: { host: session.host, sid: session.sid } });
-        if (res?.units && res.units.length > 0) return res;
-      } catch {}
-      return await clientFetchUnits(session.host, session.sid);
-    },
-    staleTime: 30000,
-  });
+  const { units, isLoading: unitsLoading } = useWialonUnitsData(session);
+  const hasAutoSelectedUnit = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!hasAutoSelectedUnit.current && units.length > 0 && selectedUnitId === "custom") {
+      hasAutoSelectedUnit.current = true;
+      setSelectedUnitId(units[0]!.id);
+    }
+  }, [units, selectedUnitId]);
 
   const sharesQuery = useQuery({
     queryKey: ["unit-shares", session.userId, session.host],
@@ -157,7 +153,6 @@ function WialonSharePage({ session }: { session: WialonSession }) {
     refetchInterval: 15000,
   });
 
-  const units = unitsQuery.data?.units ?? [];
   const shares = sharesQuery.data?.links ?? [];
 
   // Mutations
@@ -876,6 +871,9 @@ function WialonSharePage({ session }: { session: WialonSession }) {
                     }}
                     className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary"
                   >
+                    {unitsLoading && units.length === 0 ? (
+                      <option value="custom">Cargando unidades de Wialon...</option>
+                    ) : null}
                     {units.length > 0 ? (
                       <optgroup label="Unidades de tu cuenta">
                         {units.map((u) => (

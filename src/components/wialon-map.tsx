@@ -306,23 +306,36 @@ export default function WialonMap({
     const bounds: L.LatLngExpression[] = [];
 
     for (const fence of geofences) {
-      if (fence.points.length === 0) continue;
+      if (!fence || !Array.isArray(fence.points) || fence.points.length === 0) continue;
+      const validPoints = fence.points.filter(
+        (point) =>
+          point &&
+          typeof point === "object" &&
+          Number.isFinite(Number(point.lat)) &&
+          Number.isFinite(Number(point.lon)),
+      );
+      if (validPoints.length === 0) continue;
+
       // Color configurado o satelital unificado #92d700
       const color = fence.color || ORB_THEME.green;
-      const positions = fence.points.map((point) => [point.lat, point.lon] as L.LatLngExpression);
+      const positions = validPoints.map(
+        (point) => [Number(point.lat), Number(point.lon)] as L.LatLngExpression,
+      );
       let shape: L.Layer;
       if (fence.type === 3) {
-        const center = fence.points[0]!;
+        const center = validPoints[0]!;
+        const centerLat = Number(center.lat);
+        const centerLon = Number(center.lon);
         const radius =
           Number.isFinite(center.radius) && center.radius > 5 ? center.radius : 150;
-        shape = L.circle([center.lat, center.lon], {
+        shape = L.circle([centerLat, centerLon], {
           radius,
           color,
           fillColor: color,
           fillOpacity: 0.25,
           weight: 2,
         });
-        bounds.push([center.lat, center.lon]);
+        bounds.push([centerLat, centerLon]);
       } else if (fence.type === 1) {
         // Línea de ruta con su color o el unificado #92d700
         shape = L.polyline(positions, {
@@ -334,18 +347,24 @@ export default function WialonMap({
 
         // Los vértices del trazo no son paradas. Sin lista de paradas,
         // mostrar solo los extremos de la línea.
-        const markers =
-          fence.markerPoints ??
-          (fence.points.length > 1
-            ? [fence.points[0]!, fence.points[fence.points.length - 1]!]
-            : fence.points);
-        if (markers.length > 0) {
-          markers.forEach((point, idx) => {
+        const rawMarkers = Array.isArray(fence.markerPoints)
+          ? fence.markerPoints.filter(
+              (point) =>
+                point &&
+                typeof point === "object" &&
+                Number.isFinite(Number(point.lat)) &&
+                Number.isFinite(Number(point.lon)),
+            )
+          : validPoints.length > 1
+            ? [validPoints[0]!, validPoints[validPoints.length - 1]!]
+            : validPoints;
+        if (rawMarkers.length > 0) {
+          rawMarkers.forEach((point, idx) => {
             const isFirst = idx === 0;
-            const isLast = idx === markers.length - 1 && markers.length > 1;
+            const isLast = idx === rawMarkers.length - 1 && rawMarkers.length > 1;
             const tag = isFirst ? "Salida" : isLast ? "Llegada" : `Parada ${idx}`;
 
-            const marker = L.marker([point.lat, point.lon], {
+            const marker = L.marker([Number(point.lat), Number(point.lon)], {
               icon: L.divIcon({
                 className: "",
                 iconSize: [0, 0],
@@ -382,13 +401,17 @@ export default function WialonMap({
   React.useEffect(() => {
     if (focusGeofenceId == null || !map.current) return;
     const target = geofences.find((g) => g.id === focusGeofenceId);
-    if (!target || target.points.length === 0) return;
+    if (!target || !Array.isArray(target.points)) return;
+    const validTargetPts = target.points.filter(
+      (p) => p && typeof p === "object" && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon)),
+    );
+    if (validTargetPts.length === 0) return;
 
     if (target.type === 3) {
-      const center = target.points[0]!;
-      map.current.setView([center.lat, center.lon], 15, { animate: true });
+      const center = validTargetPts[0]!;
+      map.current.setView([Number(center.lat), Number(center.lon)], 15, { animate: true });
     } else {
-      const pts = target.points.map((p) => [p.lat, p.lon] as L.LatLngExpression);
+      const pts = validTargetPts.map((p) => [Number(p.lat), Number(p.lon)] as L.LatLngExpression);
       map.current.fitBounds(L.latLngBounds(pts).pad(0.35), {
         maxZoom: 16,
         animate: true,
@@ -404,10 +427,15 @@ export default function WialonMap({
 
     const bounds: L.LatLngExpression[] = [];
     for (const point of addressPoints) {
+      if (!point || !Number.isFinite(Number(point.lat)) || !Number.isFinite(Number(point.lon))) {
+        continue;
+      }
+      const pLat = Number(point.lat);
+      const pLon = Number(point.lon);
       // Puntos de llegada de las rutas con ese dot solo un poco más pequeño
       const isOrigin = Boolean(point.isOrigin);
       const tag = isOrigin ? "Salida" : point.order ? `Llegada · ${point.order}` : "Llegada";
-      const marker = L.marker([point.lat, point.lon], {
+      const marker = L.marker([pLat, pLon], {
         icon: L.divIcon({
           className: "",
           iconSize: [0, 0],
@@ -419,10 +447,10 @@ export default function WialonMap({
         `<strong>${point.isOrigin ? "Punto de salida" : `Punto de llegada (${escapeHtml(point.order)})`}</strong><br/>${escapeHtml(point.label)}`,
       );
       marker.addTo(group);
-      bounds.push([point.lat, point.lon]);
+      bounds.push([pLat, pLon]);
     }
 
-    if (units.length === 0 && !track?.length) {
+    if (bounds.length > 0 && units.length === 0 && !track?.length) {
       map.current?.fitBounds(L.latLngBounds(bounds).pad(0.2), { maxZoom: 16 });
     }
   }, [addressPoints, units.length, track]);
@@ -436,9 +464,18 @@ export default function WialonMap({
     const bounds: L.LatLngExpression[] = [];
 
     for (const unit of units) {
-      if (unit.lat == null || unit.lon == null) continue;
+      if (
+        unit.lat == null ||
+        unit.lon == null ||
+        !Number.isFinite(Number(unit.lat)) ||
+        !Number.isFinite(Number(unit.lon))
+      ) {
+        continue;
+      }
+      const uLat = Number(unit.lat);
+      const uLon = Number(unit.lon);
       const label = escapeHtml(unit.name);
-      const marker = L.marker([unit.lat, unit.lon], {
+      const marker = L.marker([uLat, uLon], {
         icon: L.divIcon({
           className: "",
           iconSize: [0, 0],
@@ -451,11 +488,15 @@ export default function WialonMap({
           (unit.speed != null ? `<br/>${Math.round(unit.speed)} km/h` : ""),
       );
       marker.addTo(group);
-      bounds.push([unit.lat, unit.lon]);
+      bounds.push([uLat, uLon]);
     }
 
-    if (track && track.length > 1) {
-      const line = track.map((p) => [p.lat, p.lon] as L.LatLngExpression);
+    const validTrack = Array.isArray(track)
+      ? track.filter((p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon)))
+      : [];
+
+    if (validTrack.length > 1) {
+      const line = validTrack.map((p) => [Number(p.lat), Number(p.lon)] as L.LatLngExpression);
       // Recorridos con la línea del color unificado #92d700
       L.polyline(line, {
         color: ORB_THEME.green,
@@ -464,9 +505,9 @@ export default function WialonMap({
       }).addTo(group);
 
       // Puntos intermedios del recorrido
-      for (let i = 1; i < track.length - 1; i++) {
-        const p = track[i]!;
-        L.circleMarker([p.lat, p.lon], {
+      for (let i = 1; i < validTrack.length - 1; i++) {
+        const p = validTrack[i]!;
+        L.circleMarker([Number(p.lat), Number(p.lon)], {
           radius: 2.5,
           color: "#ffffff",
           weight: 1,
@@ -476,8 +517,8 @@ export default function WialonMap({
       }
 
       // Punto de salida del recorrido
-      const first = track[0]!;
-      const startMarker = L.marker([first.lat, first.lon], {
+      const first = validTrack[0]!;
+      const startMarker = L.marker([Number(first.lat), Number(first.lon)], {
         icon: L.divIcon({
           className: "",
           iconSize: [0, 0],
@@ -489,8 +530,8 @@ export default function WialonMap({
       startMarker.addTo(group);
 
       // Punto de llegada / última posición del recorrido
-      const last = track[track.length - 1]!;
-      const endMarker = L.marker([last.lat, last.lon], {
+      const last = validTrack[validTrack.length - 1]!;
+      const endMarker = L.marker([Number(last.lat), Number(last.lon)], {
         icon: L.divIcon({
           className: "",
           iconSize: [0, 0],
@@ -510,7 +551,7 @@ export default function WialonMap({
         .map((u) => u.id)
         .sort()
         .join(","),
-      track ? `${track.length}:${track[0]?.lat},${track[0]?.lon}` : "",
+      validTrack.length > 0 ? `${validTrack.length}:${validTrack[0]?.lat},${validTrack[0]?.lon}` : "",
       focusId ?? "",
     ].join("|");
     if (bounds.length > 0 && geofences.length === 0 && lastFitKey.current !== fitKey) {

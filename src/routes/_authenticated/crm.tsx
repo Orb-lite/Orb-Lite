@@ -20,6 +20,7 @@ import { UsuariosDemoSection } from "@/components/crm-demo-users";
 import { SolicitudesDemoSection } from "@/components/crm-demo-requests";
 import { CrmTelemetryTab } from "@/components/crm-telemetry-tab";
 import { CrmEmailSchedulerTab } from "@/components/crm-email-scheduler-tab";
+import { CrmInvoicingTab } from "@/components/crm-invoicing-tab";
 
 import {
   SolicitudCard,
@@ -70,6 +71,7 @@ function CrmPage() {
     | "solicitudes-demo"
     | "telemetria-swarm"
     | "correos-programados"
+    | "facturacion"
   >("solicitudes");
 
   const PAGE_SIZE = 10;
@@ -219,6 +221,13 @@ function CrmPage() {
           >
             Correos y Reportes
           </Button>
+          <Button
+            size="sm"
+            variant={tab === "facturacion" ? "default" : "ghost"}
+            onClick={() => setTab("facturacion")}
+          >
+            Facturación y CSD
+          </Button>
         </div>
 
         {tab === "solicitudes" ? (
@@ -324,6 +333,8 @@ function CrmPage() {
           <CrmTelemetryTab />
         ) : tab === "correos-programados" ? (
           <CrmEmailSchedulerTab />
+        ) : tab === "facturacion" ? (
+          <CrmInvoicingTab solicitudes={rows} />
         ) : (
           <RegistrarClienteSection />
         )}
