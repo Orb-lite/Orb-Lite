@@ -59,34 +59,69 @@ export const crmUpdateSolicitud = createServerFn({ method: "POST" })
         updated_at: new Date().toISOString(),
       })
       .eq("id", data.id)
-      .select("order_id, customer_number, full_name, email, phone, items, created_at, status")
+      .select("order_id, customer_number, full_name, email, phone, items, billing, wants_invoice, created_at, status")
       .maybeSingle();
 
     if (error) throw new Error(error.message);
 
-    // Al confirmar la venta ("vendido"), asegurar que los cron orders existan
-    // marcados como pagados y cerrar cualquier ciclo anterior vencido del mismo equipo.
+    // Al confirmar la venta ("vendido"), asegurar que el perfil fiscal del cliente en CRM
+    // tenga los datos de facturación de la compra y que los cron orders queden pagados.
     let cronSync: { created: number; updated: number; closedPrevious: number } | null = null;
-    if (data.status === "vendido" && updatedRow && Array.isArray(updatedRow.items)) {
-      try {
-        const { syncRenewalsFromOrder } = await import("@/lib/renovaciones.server");
-        cronSync = await syncRenewalsFromOrder(supabaseAdmin, {
-          orderId: String(updatedRow.order_id ?? data.id),
-          customerNumber:
-            updatedRow.customer_number !== null && updatedRow.customer_number !== undefined
-              ? Number(updatedRow.customer_number)
-              : null,
-          customerName: updatedRow.full_name ? String(updatedRow.full_name) : null,
-          customerEmail: updatedRow.email ? String(updatedRow.email) : null,
-          customerPhone: updatedRow.phone ? String(updatedRow.phone) : null,
-          saleDateIso: updatedRow.created_at
-            ? String(updatedRow.created_at)
-            : new Date().toISOString(),
-          items: updatedRow.items as Array<Record<string, unknown>>,
-          isPaid: true,
-        });
-      } catch (syncErr) {
-        console.error("No se pudo sincronizar el cron order al confirmar pago de venta", syncErr);
+    if (data.status === "vendido" && updatedRow) {
+      if (
+        updatedRow.customer_number &&
+        updatedRow.billing &&
+        typeof updatedRow.billing === "object" &&
+        Object.keys(updatedRow.billing as Record<string, unknown>).length > 0
+      ) {
+        try {
+          const { data: cust } = await supabaseAdmin
+            .from("customers")
+            .select("id, billing")
+            .eq("customer_number", Number(updatedRow.customer_number))
+            .maybeSingle();
+          if (cust) {
+            const prevBilling =
+              cust.billing && typeof cust.billing === "object"
+                ? (cust.billing as Record<string, unknown>)
+                : {};
+            await supabaseAdmin
+              .from("customers")
+              .update({
+                billing: {
+                  ...prevBilling,
+                  ...(updatedRow.billing as Record<string, unknown>),
+                },
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", cust.id);
+          }
+        } catch (billErr) {
+          console.error("No se pudo sincronizar datos de facturación al cliente CRM", billErr);
+        }
+      }
+
+      if (Array.isArray(updatedRow.items)) {
+        try {
+          const { syncRenewalsFromOrder } = await import("@/lib/renovaciones.server");
+          cronSync = await syncRenewalsFromOrder(supabaseAdmin, {
+            orderId: String(updatedRow.order_id ?? data.id),
+            customerNumber:
+              updatedRow.customer_number !== null && updatedRow.customer_number !== undefined
+                ? Number(updatedRow.customer_number)
+                : null,
+            customerName: updatedRow.full_name ? String(updatedRow.full_name) : null,
+            customerEmail: updatedRow.email ? String(updatedRow.email) : null,
+            customerPhone: updatedRow.phone ? String(updatedRow.phone) : null,
+            saleDateIso: updatedRow.created_at
+              ? String(updatedRow.created_at)
+              : new Date().toISOString(),
+            items: updatedRow.items as Array<Record<string, unknown>>,
+            isPaid: true,
+          });
+        } catch (syncErr) {
+          console.error("No se pudo sincronizar el cron order al confirmar pago de venta", syncErr);
+        }
       }
     }
 

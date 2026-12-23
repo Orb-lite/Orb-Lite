@@ -1,6 +1,8 @@
 import * as React from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { extractInvoiceTagFromNotes } from "@/lib/billing-prefill";
 import {
   Dialog,
   DialogContent,
@@ -38,14 +40,17 @@ export function SolicitudCard({
   pending,
   onSave,
   onExpand,
+  onInvoice,
 }: {
   row: any;
   pending: boolean;
   onSave: (status: SolicitudStatus, notes: string) => void;
   onExpand?: () => void;
+  onInvoice?: () => void;
 }) {
   const [status, setStatus] = React.useState<SolicitudStatus>(row.status);
   const [notes, setNotes] = React.useState<string>(row.notes ?? "");
+  const invoiceTag = extractInvoiceTagFromNotes(row.notes);
 
   React.useEffect(() => {
     setStatus(row.status);
@@ -58,10 +63,21 @@ export function SolicitudCard({
     <article className="space-y-3 rounded-xl border border-border bg-card p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <p className="text-sm text-primary">
-            Pedido #{row.order_id}
-            {row.customer_number ? ` · Cliente #${row.customer_number}` : ""}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-primary">
+              Pedido #{row.order_id}
+              {row.customer_number ? ` · Cliente #${row.customer_number}` : ""}
+            </p>
+            {invoiceTag ? (
+              <Badge variant="secondary" className="text-[10px]">
+                Facturada
+              </Badge>
+            ) : row.wants_invoice ? (
+              <Badge variant="outline" className="text-[10px] border-primary/50 text-primary">
+                Pidió factura
+              </Badge>
+            ) : null}
+          </div>
           <p className="text-base text-foreground">
             {row.full_name || "Sin nombre"} · {row.phone || "Sin teléfono"}
           </p>
@@ -69,11 +85,18 @@ export function SolicitudCard({
         </div>
         <div className="flex flex-col items-end gap-2">
           <p className="text-base font-semibold text-foreground">{mxn(Number(row.total ?? 0))}</p>
-          {onExpand ? (
-            <Button size="sm" variant="outline" onClick={onExpand}>
-              Ver completo
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap justify-end gap-1.5">
+            {onInvoice ? (
+              <Button size="sm" variant="default" onClick={onInvoice}>
+                {invoiceTag ? "Ver / Refacturar" : "Facturar (pagada)"}
+              </Button>
+            ) : null}
+            {onExpand ? (
+              <Button size="sm" variant="outline" onClick={onExpand}>
+                Ver completo
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -122,10 +145,12 @@ export function SolicitudDetailDialog({
   row,
   open,
   onOpenChange,
+  onInvoice,
 }: {
   row: any;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onInvoice?: (() => void) | undefined;
 }) {
   if (!row) return null;
 
@@ -206,7 +231,18 @@ export function SolicitudDetailDialog({
           ) : null}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="gap-2">
+          {onInvoice ? (
+            <Button
+              variant="outline"
+              onClick={() => {
+                onOpenChange(false);
+                onInvoice();
+              }}
+            >
+              Facturar (pagada)
+            </Button>
+          ) : null}
           <Button onClick={() => onOpenChange(false)}>Cerrar</Button>
         </DialogFooter>
       </DialogContent>

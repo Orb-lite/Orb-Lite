@@ -62,6 +62,7 @@ function CrmPage() {
   const [filter, setFilter] = React.useState<Filter>("pendiente");
   const [page, setPage] = React.useState(1);
   const [selectedRow, setSelectedRow] = React.useState<any>(null);
+  const [invoiceSolicitudId, setInvoiceSolicitudId] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<
     | "solicitudes"
     | "clientes"
@@ -281,6 +282,10 @@ function CrmPage() {
                     pending={mutation.isPending}
                     onSave={(status, notes) => mutation.mutate({ id: row.id, status, notes })}
                     onExpand={() => setSelectedRow(row)}
+                    onInvoice={() => {
+                      setInvoiceSolicitudId(String(row.id));
+                      setTab("facturacion");
+                    }}
                   />
                 ))}
                 <SolicitudDetailDialog
@@ -289,6 +294,14 @@ function CrmPage() {
                   onOpenChange={(open) => {
                     if (!open) setSelectedRow(null);
                   }}
+                  onInvoice={
+                    selectedRow
+                      ? () => {
+                          setInvoiceSolicitudId(String(selectedRow.id));
+                          setTab("facturacion");
+                        }
+                      : undefined
+                  }
                 />
                 {visible.length > PAGE_SIZE && (
                   <nav className="flex flex-wrap items-center justify-between gap-3 pt-2">
@@ -334,7 +347,11 @@ function CrmPage() {
         ) : tab === "correos-programados" ? (
           <CrmEmailSchedulerTab />
         ) : tab === "facturacion" ? (
-          <CrmInvoicingTab solicitudes={rows} />
+          <CrmInvoicingTab
+            solicitudes={rows}
+            initialSolicitudId={invoiceSolicitudId}
+            onInitialOrderConsumed={() => setInvoiceSolicitudId(null)}
+          />
         ) : (
           <RegistrarClienteSection />
         )}

@@ -129,6 +129,10 @@ export const factyStampInvoice = createServerFn({ method: "POST" })
         metodoPago: z.enum(["PUE", "PPD"]),
         idempotencyKey: z.string().trim().min(4).max(160),
         items: z.array(cfdiItemSchema).min(1, "Agrega al menos un concepto").max(100),
+        solicitudId: z.string().uuid().optional(),
+        orderId: z.string().trim().max(80).optional(),
+        customerNumber: z.number().int().min(1).max(9_999_999).nullish(),
+        markOrderPaid: z.boolean().default(true),
       })
       .parse(data),
   )
@@ -231,9 +235,123 @@ export const factyStampInvoice = createServerFn({ method: "POST" })
 
     const invoiceRes = await callFactyMcpTool("create_invoice", invoiceArgs);
     clearCachedFactyBalance();
+
+    const parsedInv = (invoiceRes.parsed as Record<string, any>) ?? {};
+    const uuid = String(
+      parsedInv["uuid"] ??
+        parsedInv["folioFiscal"] ??
+        parsedInv["invoice"]?.["uuid"] ??
+        "",
+    ).trim();
+    const factyInvId = String(
+      parsedInv["id"] ?? parsedInv["invoice"]?.["id"] ?? "",
+    ).trim();
+
+    let orderUpdated = false;
+    if (data.solicitudId || data.customerNumber) {
+      try {
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        const nowIso = new Date().toISOString();
+        const tag = `[CFDI pagado${data.metodoPago === "PUE" ? " PUE" : ""}${
+          uuid ? ` UUID: ${uuid}` : factyInvId ? ` Facty ID: ${factyInvId}` : ""
+        }]`;
+
+        let linkedCustomerNumber: number | null = data.customerNumber ?? null;
+
+        if (data.solicitudId) {
+          const { data: currentSol } = await supabaseAdmin
+            .from("solicitudes")
+            .select("order_id, customer_number, full_name, email, phone, items, notes, billing, created_at")
+            .eq("id", data.solicitudId)
+            .maybeSingle();
+
+          if (currentSol) {
+            if (!linkedCustomerNumber && currentSol.customer_number) {
+              linkedCustomerNumber = Number(currentSol.customer_number);
+            }
+            const existingNotes = String(currentSol.notes ?? "").trim();
+            const nextNotes = existingNotes.includes(tag)
+              ? existingNotes
+              : [existingNotes, tag].filter(Boolean).join(" · ");
+            const existingBilling =
+              currentSol.billing && typeof currentSol.billing === "object"
+                ? (currentSol.billing as Record<string, unknown>)
+                : {};
+            const nextBilling = {
+              ...existingBilling,
+              rfc: data.rfc,
+              legalName: data.legalName,
+              fiscalZip: data.cp,
+              taxRegime: data.regimenFiscal,
+              cfdiUse: data.usoCfdi,
+              ...(data.email ? { email: data.email } : {}),
+            };
+
+            const { error: solErr } = await supabaseAdmin
+              .from("solicitudes")
+              .update({
+                ...(data.markOrderPaid ? { status: "vendido" } : {}),
+                wants_invoice: true,
+                billing: nextBilling,
+                notes: nextNotes,
+                updated_at: nowIso,
+              })
+              .eq("id", data.solicitudId);
+            if (!solErr) orderUpdated = true;
+
+            if (data.markOrderPaid && Array.isArray(currentSol.items)) {
+              const { syncRenewalsFromOrder } = await import("@/lib/renovaciones.server");
+              await syncRenewalsFromOrder(supabaseAdmin, {
+                orderId: String(currentSol.order_id ?? data.orderId ?? data.solicitudId),
+                customerNumber: linkedCustomerNumber,
+                customerName: currentSol.full_name ? String(currentSol.full_name) : data.legalName,
+                customerEmail: data.email || (currentSol.email ? String(currentSol.email) : null),
+                customerPhone: currentSol.phone ? String(currentSol.phone) : null,
+                saleDateIso: currentSol.created_at ? String(currentSol.created_at) : nowIso,
+                items: currentSol.items as Array<Record<string, unknown>>,
+                isPaid: true,
+              });
+            }
+          }
+        }
+
+        if (linkedCustomerNumber) {
+          const { data: cust } = await supabaseAdmin
+            .from("customers")
+            .select("id, billing")
+            .eq("customer_number", linkedCustomerNumber)
+            .maybeSingle();
+          if (cust) {
+            const prevBilling =
+              cust.billing && typeof cust.billing === "object"
+                ? (cust.billing as Record<string, unknown>)
+                : {};
+            await supabaseAdmin
+              .from("customers")
+              .update({
+                billing: {
+                  ...prevBilling,
+                  rfc: data.rfc,
+                  legalName: data.legalName,
+                  fiscalZip: data.cp,
+                  taxRegime: data.regimenFiscal,
+                  cfdiUse: data.usoCfdi,
+                  ...(data.email ? { email: data.email } : {}),
+                },
+                updated_at: nowIso,
+              })
+              .eq("id", cust.id);
+          }
+        }
+      } catch (linkErr) {
+        console.error("CFDI timbrado, pero no se pudo actualizar el pedido en CRM", linkErr);
+      }
+    }
+
     return {
       invoice: (invoiceRes.parsed as Record<string, any>) ?? { rawText: invoiceRes.rawText },
       clientId,
+      orderUpdated,
     };
   });
 

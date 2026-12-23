@@ -79,6 +79,7 @@ export const notifyNewOrder = createServerFn({ method: "POST" })
       productsTotal += productAmount + addOnAmount;
       return [
         {
+          variant_id: item.variant_id,
           variantName: found.variant.name,
           title: found.product.title,
           quantity: item.quantity,
@@ -98,18 +99,130 @@ export const notifyNewOrder = createServerFn({ method: "POST" })
     const total = productsTotal + shipping.price;
     const subtotalWithoutIva = total / (1 + IVA_RATE);
     const isNational = data.shippingId === "national";
+    const contact = isNational ? data.shippingInfo : data.pickupInfo;
+    const resolvedName = contact?.fullName ?? data.billingInfo?.legalName ?? null;
+    const resolvedPhone = contact?.phone ?? data.billingInfo?.phone ?? null;
+    const resolvedEmail = contact?.email ?? data.billingInfo?.email ?? null;
+    let resolvedCustomerNumber: number | null = data.customerNumber ?? null;
+
+    // Vincular/sincronizar datos fiscales y de contacto de la venta del carrito con el perfil CRM (public.customers)
+    try {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const contactPayload = contact
+        ? {
+            fullName: contact.fullName,
+            phone: contact.phone,
+            ...(contact.email ? { email: contact.email } : {}),
+            ...(isNational && data.shippingInfo
+              ? {
+                  city: data.shippingInfo.city,
+                  state: data.shippingInfo.state,
+                  zip: data.shippingInfo.zip,
+                }
+              : {}),
+          }
+        : null;
+
+      interface ExistingCustomerRow {
+        id: string;
+        customer_number: number;
+        billing: Record<string, unknown> | null;
+        contact: Record<string, unknown> | null;
+      }
+      let existingCustomer: ExistingCustomerRow | null = null;
+
+      if (resolvedCustomerNumber) {
+        const { data: byNum } = await supabaseAdmin
+          .from("customers")
+          .select("id, customer_number, billing, contact")
+          .eq("customer_number", resolvedCustomerNumber)
+          .maybeSingle();
+        if (byNum) existingCustomer = byNum as unknown as ExistingCustomerRow;
+      }
+
+      if (!existingCustomer && resolvedEmail) {
+        const { data: byEmail } = await supabaseAdmin
+          .from("customers")
+          .select("id, customer_number, billing, contact")
+          .ilike("email", resolvedEmail)
+          .limit(1)
+          .maybeSingle();
+        if (byEmail) existingCustomer = byEmail as unknown as ExistingCustomerRow;
+      }
+
+      if (existingCustomer) {
+        const matched: ExistingCustomerRow = existingCustomer;
+        resolvedCustomerNumber = matched.customer_number;
+        const mergedBilling =
+          data.wantsInvoice && data.billingInfo
+            ? {
+                ...(matched.billing && typeof matched.billing === "object" ? matched.billing : {}),
+                ...data.billingInfo,
+              }
+            : matched.billing;
+
+        await supabaseAdmin
+          .from("customers")
+          .update({
+            ...(resolvedName ? { full_name: resolvedName } : {}),
+            ...(resolvedPhone ? { phone: resolvedPhone } : {}),
+            ...(resolvedEmail ? { email: resolvedEmail } : {}),
+            ...(contactPayload
+              ? {
+                  contact: {
+                    ...(matched.contact && typeof matched.contact === "object"
+                      ? matched.contact
+                      : {}),
+                    ...contactPayload,
+                  },
+                }
+              : {}),
+            ...(mergedBilling ? { billing: mergedBilling } : {}),
+            last_order_id: data.orderId,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", matched.id);
+      } else if (data.wantsInvoice && data.billingInfo && resolvedName && resolvedPhone) {
+        // Si compró desde el carrito pidiendo factura y aún no existe perfil en CRM, crearlo sin duplicar conteos
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const candidateNum =
+            resolvedCustomerNumber ?? 500 + Math.floor(Math.random() * 99_500);
+          const { data: insertedCust, error: insErr } = await supabaseAdmin
+            .from("customers")
+            .insert({
+              customer_number: candidateNum,
+              full_name: resolvedName,
+              phone: resolvedPhone,
+              email: resolvedEmail,
+              contact: contactPayload ?? {},
+              billing: data.billingInfo,
+              last_order_id: data.orderId,
+              orders_count: 1,
+              total_spent: total,
+            })
+            .select("customer_number")
+            .maybeSingle();
+          if (!insErr && insertedCust) {
+            resolvedCustomerNumber = Number(insertedCust.customer_number);
+            break;
+          }
+          if (insErr && (insErr as { code?: string }).code !== "23505") break;
+        }
+      }
+    } catch (syncErr) {
+      console.error("No se pudo sincronizar datos fiscales del carrito al CRM", syncErr);
+    }
 
     // Bitácora en base de datos: cada solicitud nace como "pendiente" y el
     // equipo de ventas la marca como "vendido" o "no_vendido" desde la BD.
     try {
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      const contact = isNational ? data.shippingInfo : data.pickupInfo;
       const { error } = await supabaseAdmin.from("solicitudes").insert({
         order_id: data.orderId,
-        customer_number: data.customerNumber ?? null,
-        full_name: contact?.fullName ?? data.billingInfo?.legalName ?? null,
-        phone: contact?.phone ?? data.billingInfo?.phone ?? null,
-        email: contact?.email ?? data.billingInfo?.email ?? null,
+        customer_number: resolvedCustomerNumber,
+        full_name: resolvedName,
+        phone: resolvedPhone,
+        email: resolvedEmail,
         items: lines,
         shipping_label: shipping.label,
         wants_invoice: data.wantsInvoice,
@@ -125,13 +238,13 @@ export const notifyNewOrder = createServerFn({ method: "POST" })
     // Historial del cliente para la bitácora del correo.
     let ordersCount: number | null = null;
     let totalSpent: number | null = null;
-    if (data.customerNumber) {
+    if (resolvedCustomerNumber) {
       try {
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const { data: customer } = await supabaseAdmin
           .from("customers")
           .select("orders_count, total_spent")
-          .eq("customer_number", data.customerNumber)
+          .eq("customer_number", resolvedCustomerNumber)
           .maybeSingle();
         if (customer) {
           ordersCount = customer.orders_count;
@@ -168,16 +281,15 @@ export const notifyNewOrder = createServerFn({ method: "POST" })
     });
 
     // Confirmación para el cliente al correo que capturó en sus datos de entrega.
-    const contact = isNational ? data.shippingInfo : data.pickupInfo;
-    const customerEmail = contact?.email ?? data.billingInfo?.email ?? null;
+    const customerEmail = resolvedEmail;
     if (customerEmail) {
       try {
         await sendTemplateEmail("confirmacion-pedido", customerEmail, {
           idempotencyKey: `confirmacion-pedido-${data.orderId}`,
           templateData: {
             orderId: data.orderId,
-            customerName: contact?.fullName ?? data.billingInfo?.legalName ?? null,
-            customerNumber: data.customerNumber ?? null,
+            customerName: resolvedName,
+            customerNumber: resolvedCustomerNumber,
             ordersCount,
             lines,
             shippingLabel: shipping.label,
@@ -200,10 +312,10 @@ export const notifyNewOrder = createServerFn({ method: "POST" })
       orderId: data.orderId,
       issuedAt: new Date().toLocaleString("es-MX", { timeZone: "America/Mexico_City" }),
       channel: "Tienda en línea",
-      customerName: contact?.fullName ?? data.billingInfo?.legalName ?? null,
-      customerNumber: data.customerNumber ?? null,
+      customerName: resolvedName,
+      customerNumber: resolvedCustomerNumber,
       customerEmail: customerEmail,
-      customerPhone: contact?.phone ?? data.billingInfo?.phone ?? null,
+      customerPhone: resolvedPhone,
       lines,
       shippingLabel: shipping.label,
       shippingPrice: shipping.price,

@@ -46,6 +46,12 @@ import {
   briskRecordPayment,
 } from "@/lib/brisk-invoicing.functions";
 import { csdDelete, csdGetStatus, csdValidateAndSave } from "@/lib/csd.functions";
+import {
+  buildInvoiceLinesFromOrder,
+  findMatchingCustomerForOrder,
+  mergeOrderAndCustomerBilling,
+} from "@/lib/billing-prefill";
+import { crmListCustomers } from "@/lib/crm.functions";
 import { CfdiOrbLitePdfPanel } from "@/components/crm-cfdi-pdf-panel";
 import { CrmRenewalSchedulerPanel } from "@/components/crm-renewal-scheduler-panel";
 import { FactyCfdiPanel } from "@/components/crm-facty-panel";
@@ -147,13 +153,24 @@ function formatDateMx(iso: string | null | undefined): string {
 export function CrmInvoicingTab({
   solicitudes,
   initialSubTab = "facty",
+  initialSolicitudId = null,
+  onInitialOrderConsumed,
 }: {
   solicitudes: any[];
   initialSubTab?: SubTab;
+  initialSolicitudId?: string | null;
+  onInitialOrderConsumed?: () => void;
 }) {
   const [subTab, setSubTab] = React.useState<SubTab>(initialSubTab);
 
+  React.useEffect(() => {
+    if (initialSolicitudId) {
+      setSubTab("facty");
+    }
+  }, [initialSolicitudId]);
+
   const fnStatus = useServerFn(briskGetStatus);
+  const fnListCustomers = useServerFn(crmListCustomers);
   const statusQuery = useQuery({
     queryKey: ["brisk-status"],
     queryFn: async () => {
@@ -163,6 +180,13 @@ export function CrmInvoicingTab({
     staleTime: 60_000,
     retry: 1,
   });
+
+  const customersQuery = useQuery({
+    queryKey: ["crm-customers"],
+    queryFn: () => fnListCustomers({ data: undefined as any }),
+    staleTime: 60_000,
+  });
+  const customers = (customersQuery.data?.rows ?? []) as Array<Record<string, unknown>>;
 
   const taxOptions = React.useMemo(() => {
     const rows = extractRecordsArray(statusQuery.data?.taxes);
@@ -308,7 +332,12 @@ export function CrmInvoicingTab({
       </div>
 
       {subTab === "facty" ? (
-        <FactyCfdiPanel solicitudes={solicitudes} />
+        <FactyCfdiPanel
+          solicitudes={solicitudes}
+          customers={customers}
+          initialSolicitudId={initialSolicitudId}
+          onInitialOrderConsumed={onInitialOrderConsumed}
+        />
       ) : subTab === "renovaciones" ? (
         <CrmRenewalSchedulerPanel />
       ) : subTab === "pdf" ? (
@@ -319,6 +348,7 @@ export function CrmInvoicingTab({
         <NewDocumentPanel
           connected={Boolean(statusQuery.data?.connected)}
           solicitudes={solicitudes}
+          customers={customers}
           taxOptions={taxOptions}
           onCreated={() => setSubTab("facturas")}
         />
@@ -767,11 +797,13 @@ function QuotesPanel({ connected }: { connected: boolean }) {
 function NewDocumentPanel({
   connected,
   solicitudes,
+  customers,
   taxOptions,
   onCreated,
 }: {
   connected: boolean;
   solicitudes: any[];
+  customers: Array<Record<string, unknown>>;
   taxOptions: string[];
   onCreated: () => void;
 }) {
@@ -785,6 +817,13 @@ function NewDocumentPanel({
   const [customerPhone, setCustomerPhone] = React.useState("");
   const [billingAddress, setBillingAddress] = React.useState("");
   const [saveCustomerFirst, setSaveCustomerFirst] = React.useState(true);
+  const [markAsPaid, setMarkAsPaid] = React.useState(true);
+  const [linkedOrder, setLinkedOrder] = React.useState<{
+    id: string;
+    orderId: string;
+    customerNumber: number | null;
+    total: number;
+  } | null>(null);
   const [date, setDate] = React.useState(todayIso());
   const [poNumber, setPoNumber] = React.useState("");
   const [termsDays, setTermsDays] = React.useState("0");
@@ -797,42 +836,59 @@ function NewDocumentPanel({
   const prefillFromSolicitud = (id: string) => {
     const row = solicitudes.find((s) => String(s.id) === id);
     if (!row) return;
-    const billing = row.billing && typeof row.billing === "object" ? row.billing : {};
-    setCustomerName(String(billing["legalName"] || row.full_name || ""));
-    setCustomerEmail(String(billing["email"] || row.email || ""));
-    setCustomerPhone(String(billing["phone"] || row.phone || ""));
+    const matchedCustomer = findMatchingCustomerForOrder(row, customers);
+    const merged = mergeOrderAndCustomerBilling(row, matchedCustomer);
+
+    setCustomerName(merged.legalName || String(row.full_name || ""));
+    setCustomerEmail(merged.email || String(row.email || ""));
+    setCustomerPhone(merged.phone || String(row.phone || ""));
     setPoNumber(row.order_id ? `PED-${row.order_id}` : "");
+    setLinkedOrder({
+      id: String(row.id),
+      orderId: String(row.order_id ?? row.id),
+      customerNumber: merged.customerNumber,
+      total: Number(row.total ?? 0),
+    });
+    setMarkAsPaid(true);
 
     const addrParts = [
-      billing["fiscalAddress"],
-      billing["fiscalZip"] ? `C.P. ${billing["fiscalZip"]}` : "",
-      billing["rfc"] ? `RFC: ${billing["rfc"]}` : "",
-      billing["taxRegime"] ? `Régimen: ${billing["taxRegime"]}` : "",
-      billing["cfdiUse"] ? `Uso CFDI: ${billing["cfdiUse"]}` : "",
+      merged.fiscalAddress,
+      merged.fiscalZip ? `C.P. ${merged.fiscalZip}` : "",
+      merged.rfc ? `RFC: ${merged.rfc}` : "",
+      merged.taxRegime ? `Régimen: ${merged.taxRegime}` : "",
+      merged.cfdiUse ? `Uso CFDI: ${merged.cfdiUse}` : "",
     ].filter(Boolean);
     setBillingAddress(addrParts.join(" · "));
 
     const notes = [
       row.order_id ? `Pedido CRM #${row.order_id}` : "",
-      billing["rfc"] ? `RFC: ${billing["rfc"]}` : "",
-      billing["cfdiUse"] ? `Uso CFDI: ${billing["cfdiUse"]}` : "",
+      merged.rfc ? `RFC: ${merged.rfc}` : "",
+      merged.cfdiUse ? `Uso CFDI: ${merged.cfdiUse}` : "",
+      "Pagada (una sola exhibición)",
     ]
       .filter(Boolean)
       .join(" | ");
     setCommentPublic(notes);
 
-    if (Array.isArray(row.items) && row.items.length > 0) {
+    const prefilledLines = buildInvoiceLinesFromOrder(row);
+    if (prefilledLines.length > 0) {
       setLines(
-        row.items.map((it: any) => ({
+        prefilledLines.map((it) => ({
           id: crypto.randomUUID(),
-          name: String(it["title"] ?? it["variantName"] ?? "Servicio / Producto"),
-          quantity: String(Number(it["quantity"] ?? 1)),
-          unitPrice: String(Number(it["unitPrice"] ?? it["price"] ?? 0)),
+          name: it.description,
+          quantity: String(it.quantity),
+          unitPrice: it.unitPriceNet > 0 ? String(it.unitPriceNet) : "",
           taxName: taxOptions[0] ?? "",
         })),
       );
     }
-    toast.success(`Datos precargados del pedido #${row.order_id}`);
+    toast.success(
+      `Datos precargados del pedido #${row.order_id}${
+        merged.source === "cliente" || merged.source === "solicitud+cliente"
+          ? " + perfil fiscal del cliente CRM"
+          : ""
+      }`,
+    );
   };
 
   const parsedLines = lines
@@ -863,6 +919,15 @@ function NewDocumentPanel({
             payment_terms_days: Number(termsDays) || 0,
             comment_public: commentPublic.trim() || undefined,
             items: parsedLines,
+            mark_as_paid: markAsPaid,
+            paid_amount:
+              linkedOrder && linkedOrder.total > 0
+                ? linkedOrder.total
+                : Math.round(estimatedSubtotal * 1.16 * 100) / 100,
+            payment_method: "Transferencia SPEI",
+            solicitud_id: linkedOrder?.id,
+            order_id: linkedOrder?.orderId,
+            customer_number: linkedOrder?.customerNumber ?? null,
           },
         });
       }
@@ -880,15 +945,19 @@ function NewDocumentPanel({
         },
       });
     },
-    onSuccess: () => {
+    onSuccess: (res: any) => {
       toast.success(
         docType === "invoice"
-          ? "Factura creada en Brisk Invoicing"
+          ? res?.markedPaid
+            ? "Factura creada en Brisk y marcada como PAGADA"
+            : "Factura creada en Brisk Invoicing"
           : "Cotización creada en Brisk Invoicing",
       );
       setConfirmOpen(false);
+      setLinkedOrder(null);
       queryClient.invalidateQueries({ queryKey: ["brisk-invoices"] });
       queryClient.invalidateQueries({ queryKey: ["brisk-quotes"] });
+      queryClient.invalidateQueries({ queryKey: ["crm-solicitudes"] });
       onCreated();
     },
     onError: (e: unknown) =>
@@ -997,14 +1066,26 @@ function NewDocumentPanel({
         ) : null}
       </div>
 
-      <label className="flex items-center gap-2 text-xs text-muted-foreground">
-        <input
-          type="checkbox"
-          checked={saveCustomerFirst}
-          onChange={(e) => setSaveCustomerFirst(e.target.checked)}
-        />
-        Crear o actualizar este cliente en Brisk antes de emitir el documento
-      </label>
+      <div className="flex flex-wrap gap-4">
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={saveCustomerFirst}
+            onChange={(e) => setSaveCustomerFirst(e.target.checked)}
+          />
+          Crear o actualizar este cliente en Brisk antes de emitir el documento
+        </label>
+        {docType === "invoice" ? (
+          <label className="flex items-center gap-2 text-xs font-medium text-foreground">
+            <input
+              type="checkbox"
+              checked={markAsPaid}
+              onChange={(e) => setMarkAsPaid(e.target.checked)}
+            />
+            Generar factura ya marcada como pagada
+          </label>
+        ) : null}
+      </div>
 
       <div className="space-y-2">
         <div className="flex items-center justify-between">

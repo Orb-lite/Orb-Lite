@@ -209,6 +209,12 @@ export const briskCreateInvoice = createServerFn({ method: "POST" })
         comment_public: z.string().trim().max(1500).optional(),
         comment_private: z.string().trim().max(1500).optional(),
         items: z.array(lineItemSchema).min(1, "Agrega al menos un concepto").max(100),
+        mark_as_paid: z.boolean().default(false),
+        paid_amount: z.number().finite().positive().max(100_000_000).optional(),
+        payment_method: z.string().trim().max(80).optional(),
+        solicitud_id: z.string().uuid().optional(),
+        order_id: z.string().trim().max(80).optional(),
+        customer_number: z.number().int().min(1).max(9_999_999).nullish(),
       })
       .parse(data),
   )
@@ -246,7 +252,93 @@ export const briskCreateInvoice = createServerFn({ method: "POST" })
       }),
     );
 
-    return { rawText: res.rawText, data: res.parsed };
+    const parsed = (res.parsed as Record<string, any>) ?? {};
+    const invoiceNumber = String(
+      parsed["invoice_number"] ??
+        parsed["number"] ??
+        parsed["invoice"]?.["invoice_number"] ??
+        parsed["invoice"]?.["number"] ??
+        "",
+    ).trim();
+    const invoiceTotal = Number(
+      parsed["total"] ??
+        parsed["amount"] ??
+        parsed["invoice"]?.["total"] ??
+        data.paid_amount ??
+        0,
+    );
+
+    let markedPaid = false;
+    if (data.mark_as_paid && invoiceNumber && Number.isFinite(invoiceTotal) && invoiceTotal > 0) {
+      try {
+        await callBriskTool(
+          "record_invoice_payment",
+          buildOptionalArgs({
+            invoice_number: invoiceNumber,
+            amount: Math.round(invoiceTotal * 100) / 100,
+            payment_method: data.payment_method || "Transferencia SPEI",
+            reference: data.order_id ? `PED-${data.order_id}` : undefined,
+          }),
+        );
+        markedPaid = true;
+      } catch (payErr) {
+        console.error("Factura creada en Brisk, pero falló al marcarla como pagada", payErr);
+      }
+    }
+
+    if (data.solicitud_id) {
+      try {
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        const { data: currentSol } = await supabaseAdmin
+          .from("solicitudes")
+          .select("order_id, customer_number, full_name, email, phone, items, notes, created_at")
+          .eq("id", data.solicitud_id)
+          .maybeSingle();
+
+        if (currentSol) {
+          const tag = `[Factura Brisk${markedPaid || data.mark_as_paid ? " pagada" : ""}${
+            invoiceNumber ? `: ${invoiceNumber}` : ""
+          }]`;
+          const existingNotes = String(currentSol.notes ?? "").trim();
+          const nextNotes = existingNotes.includes(tag)
+            ? existingNotes
+            : [existingNotes, tag].filter(Boolean).join(" · ");
+          const nowIso = new Date().toISOString();
+
+          await supabaseAdmin
+            .from("solicitudes")
+            .update({
+              ...(data.mark_as_paid ? { status: "vendido" } : {}),
+              wants_invoice: true,
+              notes: nextNotes,
+              updated_at: nowIso,
+            })
+            .eq("id", data.solicitud_id);
+
+          if (data.mark_as_paid && Array.isArray(currentSol.items)) {
+            const { syncRenewalsFromOrder } = await import("@/lib/renovaciones.server");
+            await syncRenewalsFromOrder(supabaseAdmin, {
+              orderId: String(currentSol.order_id ?? data.order_id ?? data.solicitud_id),
+              customerNumber:
+                data.customer_number ??
+                (currentSol.customer_number !== null && currentSol.customer_number !== undefined
+                  ? Number(currentSol.customer_number)
+                  : null),
+              customerName: currentSol.full_name ? String(currentSol.full_name) : data.customer_name,
+              customerEmail: data.customer_email || (currentSol.email ? String(currentSol.email) : null),
+              customerPhone: data.customer_phone || (currentSol.phone ? String(currentSol.phone) : null),
+              saleDateIso: currentSol.created_at ? String(currentSol.created_at) : nowIso,
+              items: currentSol.items as Array<Record<string, unknown>>,
+              isPaid: true,
+            });
+          }
+        }
+      } catch (solErr) {
+        console.error("No se pudo actualizar la solicitud tras crear factura Brisk", solErr);
+      }
+    }
+
+    return { rawText: res.rawText, data: res.parsed, invoiceNumber, markedPaid };
   });
 
 export const briskCreateQuote = createServerFn({ method: "POST" })

@@ -31,6 +31,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  buildInvoiceLinesFromOrder,
+  findMatchingCustomerForOrder,
+  mergeOrderAndCustomerBilling,
+} from "@/lib/billing-prefill";
+import {
   factyCancelInvoice,
   factyEmailInvoice,
   factyGetDownloadUrl,
@@ -83,12 +88,6 @@ async function getCrmAccessToken(): Promise<string> {
   return token;
 }
 
-function extractSatCode(raw: unknown, digits: 3 | 4): string {
-  const str = String(raw ?? "").trim().toUpperCase();
-  const m = str.match(digits === 3 ? /\b(\d{3})\b/ : /\b([A-Z0-9]{3,4})\b/);
-  return m?.[1] ?? "";
-}
-
 function extractInvoicesList(payload: unknown): Array<Record<string, any>> {
   if (!payload) return [];
   if (Array.isArray(payload)) {
@@ -107,7 +106,17 @@ function extractInvoicesList(payload: unknown): Array<Record<string, any>> {
   return [];
 }
 
-export function FactyCfdiPanel({ solicitudes }: { solicitudes: any[] }) {
+export function FactyCfdiPanel({
+  solicitudes,
+  customers = [],
+  initialSolicitudId = null,
+  onInitialOrderConsumed,
+}: {
+  solicitudes: any[];
+  customers?: Array<Record<string, unknown>>;
+  initialSolicitudId?: string | null;
+  onInitialOrderConsumed?: () => void;
+}) {
   const queryClient = useQueryClient();
   const fnStatus = useServerFn(factyGetStatus);
   const fnList = useServerFn(factyListInvoices);
@@ -126,6 +135,13 @@ export function FactyCfdiPanel({ solicitudes }: { solicitudes: any[] }) {
   const [email, setEmail] = React.useState("");
   const [formaPago, setFormaPago] = React.useState("03");
   const [metodoPago, setMetodoPago] = React.useState<"PUE" | "PPD">("PUE");
+  const [markOrderPaid, setMarkOrderPaid] = React.useState(true);
+  const [linkedOrder, setLinkedOrder] = React.useState<{
+    id: string;
+    orderId: string;
+    customerNumber: number | null;
+    source: string;
+  } | null>(null);
   const [idempotencyKey, setIdempotencyKey] = React.useState(
     () => `orb-lite:${Date.now()}:${crypto.randomUUID().slice(0, 8)}`,
   );
@@ -180,42 +196,61 @@ export function FactyCfdiPanel({ solicitudes }: { solicitudes: any[] }) {
     refetchOnWindowFocus: false,
   });
 
-  const prefillFromSolicitud = (id: string) => {
-    const row = solicitudes.find((s) => String(s.id) === id);
-    if (!row) return;
-    const billing = row.billing && typeof row.billing === "object" ? row.billing : {};
-    setRfc(String(billing["rfc"] ?? "").toUpperCase());
-    setLegalName(String(billing["legalName"] || row.full_name || "").toUpperCase());
-    setCp(String(billing["fiscalZip"] ?? ""));
-    const reg = extractSatCode(billing["taxRegime"], 3);
-    if (reg) setRegimenFiscal(reg);
-    const uso = extractSatCode(billing["cfdiUse"], 4);
-    if (uso) setUsoCfdi(uso);
-    setEmail(String(billing["email"] || row.email || ""));
-    setIdempotencyKey(
-      `orb-lite:pedido:${row.order_id ?? row.id}:${Date.now()}:${crypto.randomUUID().slice(0, 6)}`,
-    );
+  const prefillFromSolicitud = React.useCallback(
+    (id: string) => {
+      const row = solicitudes.find((s) => String(s.id) === id);
+      if (!row) return;
+      const matchedCustomer = findMatchingCustomerForOrder(row, customers);
+      const merged = mergeOrderAndCustomerBilling(row, matchedCustomer);
 
-    if (Array.isArray(row.items) && row.items.length > 0) {
-      setLines(
-        row.items.map((it: any) => {
-          const title = String(it["title"] ?? it["variantName"] ?? "Servicio / Equipo GPS");
-          const isHardware = /gps|equipo|sensor|relevador|camara|cámara|rastreador/i.test(title);
-          const rawUnit = Number(it["unitPrice"] ?? it["price"] ?? 0);
-          return {
+      setRfc(merged.rfc);
+      setLegalName(merged.legalName);
+      setCp(merged.fiscalZip);
+      if (merged.taxRegime) setRegimenFiscal(merged.taxRegime);
+      if (merged.cfdiUse) setUsoCfdi(merged.cfdiUse);
+      setEmail(merged.email);
+      setMetodoPago("PUE");
+      setMarkOrderPaid(true);
+      setLinkedOrder({
+        id: String(row.id),
+        orderId: String(row.order_id ?? row.id),
+        customerNumber: merged.customerNumber,
+        source: merged.source,
+      });
+      setIdempotencyKey(`orb-lite:pedido:${row.order_id ?? row.id}`);
+
+      const prefilledLines = buildInvoiceLinesFromOrder(row);
+      if (prefilledLines.length > 0) {
+        setLines(
+          prefilledLines.map((it) => ({
             id: crypto.randomUUID(),
-            claveProdServ: isHardware ? "43222600" : "83111603",
-            claveUnidad: isHardware ? "H87" : "E48",
-            description: title,
-            quantity: String(Number(it["quantity"] ?? 1)),
-            unitPrice: rawUnit > 0 ? String(rawUnit) : "",
+            claveProdServ: it.claveProdServ,
+            claveUnidad: it.claveUnidad,
+            description: it.description,
+            quantity: String(it.quantity),
+            unitPrice: it.unitPriceNet > 0 ? String(it.unitPriceNet) : "",
             iva: "0.16" as const,
-          };
-        }),
+          })),
+        );
+      }
+      toast.success(
+        `Datos fiscales precargados del pedido #${row.order_id}${
+          merged.source === "cliente" || merged.source === "solicitud+cliente"
+            ? " + perfil cliente CRM"
+            : ""
+        } (precios netos sin IVA, PUE pagada)`,
       );
+    },
+    [solicitudes, customers],
+  );
+
+  React.useEffect(() => {
+    if (!initialSolicitudId) return;
+    if (solicitudes.some((s) => String(s.id) === initialSolicitudId)) {
+      prefillFromSolicitud(initialSolicitudId);
+      onInitialOrderConsumed?.();
     }
-    toast.success(`Datos fiscales precargados del pedido #${row.order_id}`);
-  };
+  }, [initialSolicitudId, solicitudes, prefillFromSolicitud, onInitialOrderConsumed]);
 
   const parsedItems = lines
     .map((l) => ({
@@ -257,6 +292,10 @@ export function FactyCfdiPanel({ solicitudes }: { solicitudes: any[] }) {
           metodoPago,
           idempotencyKey,
           items: parsedItems,
+          solicitudId: linkedOrder?.id,
+          orderId: linkedOrder?.orderId,
+          customerNumber: linkedOrder?.customerNumber ?? null,
+          markOrderPaid,
         },
       });
     },
@@ -267,11 +306,16 @@ export function FactyCfdiPanel({ solicitudes }: { solicitudes: any[] }) {
         res.invoice?.["invoice"]?.["uuid"] ??
         "";
       toast.success(
-        uuid ? `CFDI 4.0 timbrado correctamente (UUID: ${uuid})` : "CFDI 4.0 timbrado en Facty",
+        uuid
+          ? `CFDI 4.0 pagado timbrado (UUID: ${uuid})${res.orderUpdated ? " · Pedido marcado como vendido" : ""}`
+          : `CFDI 4.0 timbrado en Facty${res.orderUpdated ? " · Pedido marcado como vendido" : ""}`,
       );
       setConfirmStampOpen(false);
+      setLinkedOrder(null);
       setIdempotencyKey(`orb-lite:${Date.now()}:${crypto.randomUUID().slice(0, 8)}`);
       queryClient.invalidateQueries({ queryKey: ["facty-invoices"] });
+      queryClient.invalidateQueries({ queryKey: ["crm-solicitudes"] });
+      queryClient.invalidateQueries({ queryKey: ["crm-customers"] });
     },
     onError: (e: unknown) => {
       const msg = e instanceof Error ? e.message : "No se pudo timbrar el CFDI 4.0";
@@ -460,22 +504,52 @@ export function FactyCfdiPanel({ solicitudes }: { solicitudes: any[] }) {
           </div>
           {sortedSolicitudes.length > 0 ? (
             <select
-              defaultValue=""
+              value={linkedOrder?.id ?? ""}
               onChange={(e) => {
                 if (e.target.value) prefillFromSolicitud(e.target.value);
               }}
               className="rounded-md border border-border bg-background px-3 py-1.5 text-xs text-foreground"
             >
-              <option value="">Precargar desde un pedido del CRM…</option>
+              <option value="">Precargar desde una venta del carrito / CRM…</option>
               {sortedSolicitudes.slice(0, 60).map((s) => (
                 <option key={s.id} value={s.id}>
                   #{s.order_id} · {s.full_name || "Cliente"}
-                  {s.wants_invoice ? " (Pidió factura)" : ""} · {mxn(Number(s.total ?? 0))}
+                  {s.customer_number ? ` (Cte #${s.customer_number})` : ""}
+                  {s.wants_invoice ? " · Pidió factura" : ""} · {mxn(Number(s.total ?? 0))}
                 </option>
               ))}
             </select>
           ) : null}
         </div>
+
+        {linkedOrder ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/40 bg-primary/5 px-3 py-2 text-xs">
+            <div className="space-y-0.5">
+              <p className="font-medium text-foreground">
+                Vinculada al pedido #{linkedOrder.orderId}
+                {linkedOrder.customerNumber ? ` · Cliente CRM #${linkedOrder.customerNumber}` : ""}
+              </p>
+              <p className="text-muted-foreground">
+                Origen de datos fiscales:{" "}
+                {linkedOrder.source === "solicitud+cliente"
+                  ? "Pedido + perfil CRM (combinados)"
+                  : linkedOrder.source === "cliente"
+                    ? "Perfil fiscal del cliente en CRM"
+                    : linkedOrder.source === "solicitud"
+                      ? "Datos capturados en el carrito/pedido"
+                      : "Sin datos fiscales previos (captúralos abajo)"}
+              </p>
+            </div>
+            <label className="flex items-center gap-2 text-foreground">
+              <input
+                type="checkbox"
+                checked={markOrderPaid}
+                onChange={(e) => setMarkOrderPaid(e.target.checked)}
+              />
+              Marcar venta como pagada (PUE) al timbrar
+            </label>
+          </div>
+        ) : null}
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div className="space-y-1">
