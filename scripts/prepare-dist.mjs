@@ -12,9 +12,9 @@ export function prepareDist() {
   const vercelServerFuncDir = path.join(vercelOutputDir, "functions", "__server.func");
 
   console.log("[prepare-dist] Preparing build outputs for AI Studio and Vercel...");
-  if (!fs.existsSync(distDir)) {
-    fs.mkdirSync(distDir, { recursive: true });
-  }
+  fs.rmSync(distDir, { recursive: true, force: true });
+  fs.mkdirSync(distDir, { recursive: true });
+  fs.rmSync(path.join(rootDir, "api", "server"), { recursive: true, force: true });
 
   // 1. Copy all static/public files from .output/public or .vercel/output/static to dist
   if (fs.existsSync(outputPublicDir)) {

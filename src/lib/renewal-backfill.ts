@@ -1,0 +1,358 @@
+import { findVariant, renewalMeta } from "@/data/catalog";
+
+export interface DerivedRenewalDraft {
+  dedupeKey: string;
+  orderId: string;
+  saleDate: string; // YYYY-MM-DD
+  orderStatus: string;
+  customerNumber: number | null;
+  customerName: string;
+  customerEmail: string | null;
+  customerPhone: string | null;
+  variantId: string;
+  variantName: string;
+  platform: "ORB-LITE" | "ORB-FULL";
+  renewalKind: "platform" | "sim" | "both";
+  renewalPeriod: "monthly" | "annual";
+  unitName: string | null;
+  imei: string | null;
+  iccid: string | null;
+  simPhone: string | null;
+  amount: number;
+  renewalDate: string; // YYYY-MM-DD (siempre día 1)
+  alreadyExists: boolean;
+  sourceLabel: string;
+}
+
+export function normalizeText(raw: unknown): string {
+  return String(raw ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+export function computeRenewalDateFromSale(
+  saleIso: string,
+  period: "monthly" | "annual",
+  advanceToUpcoming: boolean,
+  now: Date = new Date(),
+): string {
+  const parsed = new Date(saleIso);
+  const safeDate = Number.isNaN(parsed.getTime()) ? now : parsed;
+  let year = safeDate.getUTCFullYear();
+  let month = safeDate.getUTCMonth(); // 0..11
+
+  if (period === "monthly") {
+    month += 1;
+  } else {
+    year += 1;
+  }
+
+  let candidate = new Date(Date.UTC(year, month, 1));
+
+  if (advanceToUpcoming) {
+    const minUpcoming = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    let guard = 0;
+    while (candidate < minUpcoming && guard < 120) {
+      if (period === "monthly") {
+        candidate = new Date(Date.UTC(candidate.getUTCFullYear(), candidate.getUTCMonth() + 1, 1));
+      } else {
+        candidate = new Date(Date.UTC(candidate.getUTCFullYear() + 1, candidate.getUTCMonth(), 1));
+      }
+      guard += 1;
+    }
+  }
+
+  return candidate.toISOString().slice(0, 10);
+}
+
+interface InferredPlan {
+  variantId: string;
+  variantName: string;
+  platform: "ORB-LITE" | "ORB-FULL";
+  renewalKind: "platform" | "sim" | "both";
+  renewalPeriod: "monthly" | "annual";
+  amount: number;
+  sourceLabel: string;
+}
+
+function inferRenewalPlan(item: Record<string, any>): InferredPlan | null {
+  const variantId = String(item["variantId"] ?? item["variant_id"] ?? "").trim();
+  const title = String(item["title"] ?? item["name"] ?? "").trim();
+  const variantName = String(item["variantName"] ?? item["variant_name"] ?? "").trim();
+  const combined = normalizeText(`${variantId} ${title} ${variantName}`);
+  const rawPrice = Number(item["unitPrice"] ?? item["unit_price"] ?? item["price"] ?? 0);
+  const hasPrice = Number.isFinite(rawPrice) && rawPrice > 0;
+
+  // 1) Variantes de renovación explícitas del catálogo
+  if (variantId && variantId !== "__custom__") {
+    const rMeta = renewalMeta(variantId);
+    const found = findVariant(variantId);
+    if (rMeta && found) {
+      return {
+        variantId,
+        variantName: found.variant.name,
+        platform: (rMeta.platform === "ORB-FULL" ? "ORB-FULL" : "ORB-LITE") as
+          | "ORB-LITE"
+          | "ORB-FULL",
+        renewalKind: rMeta.kind,
+        renewalPeriod: rMeta.period,
+        amount: hasPrice ? rawPrice : found.variant.price,
+        sourceLabel: "Renovación de catálogo",
+      };
+    }
+
+    // 2) Kits con servicio incluido (el primer año viene incluido; se programa su renovación al aniversario)
+    if (variantId === "kit-op1") {
+      return {
+        variantId: "renov-sim",
+        variantName: "Renovación Anual de Chip / SIM 30MB",
+        platform: "ORB-LITE",
+        renewalKind: "sim",
+        renewalPeriod: "annual",
+        amount: 590,
+        sourceLabel: "Kit Opción 1 (SIM 1 año incluida)",
+      };
+    }
+    if (variantId === "kit-op2" || variantId === "b2c-full") {
+      return {
+        variantId: "renov-completa",
+        variantName: "Renovación Completa ORB-LITE (Plataforma + Chip)",
+        platform: "ORB-LITE",
+        renewalKind: "both",
+        renewalPeriod: "annual",
+        amount: 750,
+        sourceLabel:
+          variantId === "kit-op2"
+            ? "Kit Completo ORB-LITE (1 año incluido)"
+            : "Servicio Completo Usuario Final (1 año incluido)",
+      };
+    }
+    if (variantId === "kit-op3") {
+      // Solo hardware: no genera renovación automática
+      return null;
+    }
+  }
+
+  // 3) Líneas personalizadas / texto libre en ventas del CRM
+  const isHardwareOnly = /solo equipo|solo hardware|ftc927.*sin/.test(combined);
+  if (isHardwareOnly) return null;
+
+  const looksLikeRenewalOrService =
+    /renova|licencia|plataforma|wialon|orb.?full|orb.?lite|monitoreo|mensual|anual|sim|chip|datos|gps/.test(
+      combined,
+    );
+  if (!looksLikeRenewalOrService) return null;
+
+  const isMonthly = /mensual|mes\b|monthly/.test(combined);
+  const isFull = /orb.?full|wialon full|\bfull\b/.test(combined);
+  const hasSim = /sim|chip|datos|m2m/.test(combined);
+  const hasPlatform = /plataforma|licencia|wialon|monitoreo|orb|completa|servicio/.test(combined);
+
+  const platform: "ORB-LITE" | "ORB-FULL" = isFull ? "ORB-FULL" : "ORB-LITE";
+  const period: "monthly" | "annual" = isMonthly ? "monthly" : "annual";
+  const kind: "platform" | "sim" | "both" =
+    hasSim && hasPlatform ? "both" : hasSim ? "sim" : "platform";
+
+  let mappedVariantId = "renov-plataforma";
+  let defaultAmount = 160;
+  const mappedName = variantName || title || "Renovación de Plataforma ORB-LITE (anual)";
+
+  if (platform === "ORB-FULL" && period === "monthly" && kind === "both") {
+    mappedVariantId = "renov-orbfull-mensual-chip";
+    defaultAmount = 870;
+  } else if (platform === "ORB-FULL" && period === "monthly") {
+    mappedVariantId = "renov-orbfull-mensual";
+    defaultAmount = 290;
+  } else if (platform === "ORB-FULL" && kind === "both") {
+    mappedVariantId = "renov-orbfull-anual-chip";
+    defaultAmount = 4020;
+  } else if (platform === "ORB-FULL") {
+    mappedVariantId = "renov-orbfull-anual";
+    defaultAmount = 3450;
+  } else if (kind === "both") {
+    mappedVariantId = "renov-completa";
+    defaultAmount = 750;
+  } else if (kind === "sim") {
+    mappedVariantId = "renov-sim";
+    defaultAmount = 590;
+  } else {
+    mappedVariantId = "renov-plataforma";
+    defaultAmount = 160;
+  }
+
+  // Si la venta fue de un kit caro (p. ej. $1,900 o $2,490), usar tarifa de renovación del catálogo
+  const amount = hasPrice && rawPrice <= (period === "monthly" ? 1200 : 4500) ? rawPrice : defaultAmount;
+
+  return {
+    variantId: mappedVariantId,
+    variantName: mappedName,
+    platform,
+    renewalKind: kind,
+    renewalPeriod: period,
+    amount,
+    sourceLabel: "Inferido desde venta CRM",
+  };
+}
+
+export function deriveRenewalsFromOrders(options: {
+  solicitudes: Array<Record<string, any>>;
+  customers: Array<Record<string, any>>;
+  existingRenovaciones: Array<Record<string, any>>;
+  searchTerms?: string[];
+  onlyPaid?: boolean;
+  advanceToUpcoming?: boolean;
+}): DerivedRenewalDraft[] {
+  const {
+    solicitudes,
+    customers,
+    existingRenovaciones,
+    searchTerms = [],
+    onlyPaid = false,
+    advanceToUpcoming = true,
+  } = options;
+
+  const normalizedTerms = searchTerms.map(normalizeText).filter(Boolean);
+
+  const custByNum = new Map<number, Record<string, any>>();
+  for (const c of customers) {
+    if (c["customer_number"] !== null && c["customer_number"] !== undefined) {
+      custByNum.set(Number(c["customer_number"]), c);
+    }
+  }
+
+  // Índice de renovaciones ya existentes para evitar duplicados
+  const existingKeys = new Set<string>();
+  const existingByImei = new Set<string>();
+  const existingByIccid = new Set<string>();
+  for (const r of existingRenovaciones) {
+    const orderId = String(r["last_order_id"] ?? "").trim();
+    const variantId = String(r["variant_id"] ?? "").trim();
+    const unitName = normalizeText(r["unit_name"]);
+    if (orderId && variantId) {
+      existingKeys.add(`${orderId}:${variantId}:${unitName}`);
+      existingKeys.add(`${orderId}:${variantId}`);
+    }
+    const imei = String(r["imei"] ?? "").trim();
+    const iccid = String(r["iccid"] ?? "").trim();
+    if (imei && variantId) existingByImei.add(`${imei}:${variantId}`);
+    if (iccid && variantId) existingByIccid.add(`${iccid}:${variantId}`);
+  }
+
+  const drafts: DerivedRenewalDraft[] = [];
+
+  for (const order of solicitudes) {
+    const status = String(order["status"] ?? "").toLowerCase();
+    if (status === "cancelada" || status === "cancelado" || status === "rechazada") {
+      continue;
+    }
+    if (onlyPaid && !/pagad|entregad|completad|confirmad|activ/.test(status)) {
+      continue;
+    }
+
+    const custNum =
+      order["customer_number"] !== null && order["customer_number"] !== undefined
+        ? Number(order["customer_number"])
+        : null;
+    const cust = custNum !== null ? custByNum.get(custNum) : undefined;
+    const billing =
+      order["billing"] && typeof order["billing"] === "object"
+        ? (order["billing"] as Record<string, any>)
+        : cust?.["billing"] && typeof cust["billing"] === "object"
+          ? (cust["billing"] as Record<string, any>)
+          : {};
+
+    const haystack = normalizeText(
+      [
+        order["full_name"],
+        order["email"],
+        order["phone"],
+        order["notes"],
+        order["order_id"],
+        billing["legalName"],
+        billing["email"],
+        cust?.["full_name"],
+        cust?.["email"],
+      ]
+        .filter(Boolean)
+        .join(" "),
+    );
+
+    if (normalizedTerms.length > 0 && !normalizedTerms.some((term) => haystack.includes(term))) {
+      continue;
+    }
+
+    const orderId = String(order["order_id"] ?? order["id"] ?? "").trim();
+    const saleIso = String(order["paid_at"] || order["created_at"] || new Date().toISOString());
+    const saleDate = saleIso.slice(0, 10);
+    const items = Array.isArray(order["items"]) ? (order["items"] as Array<Record<string, any>>) : [];
+
+    for (const item of items) {
+      const plan = inferRenewalPlan(item);
+      if (!plan) continue;
+
+      const qty = Math.max(1, Math.min(200, Math.floor(Number(item["quantity"] ?? 1) || 1)));
+      const renObj =
+        item["renewal"] && typeof item["renewal"] === "object"
+          ? (item["renewal"] as Record<string, any>)
+          : {};
+
+      const baseUnitName = String(renObj["unitName"] ?? item["unitName"] ?? "").trim();
+      const imei = qty === 1 ? String(renObj["imei"] ?? "").trim() || null : null;
+      const iccid = qty === 1 ? String(renObj["iccid"] ?? "").trim() || null : null;
+      const simPhone = qty === 1 ? String(renObj["simPhone"] ?? "").trim() || null : null;
+      const renewalDate = computeRenewalDateFromSale(
+        saleIso,
+        plan.renewalPeriod,
+        advanceToUpcoming,
+      );
+
+      for (let slot = 1; slot <= qty; slot++) {
+        const slotUnitName =
+          baseUnitName || (qty > 1 ? `Equipo ${slot}/${qty} (Pedido ${orderId})` : null);
+        const normSlot = normalizeText(slotUnitName);
+        const dedupeKey = `${orderId}:${plan.variantId}:${normSlot || slot}`;
+
+        const alreadyExists =
+          (imei !== null && existingByImei.has(`${imei}:${plan.variantId}`)) ||
+          (iccid !== null && existingByIccid.has(`${iccid}:${plan.variantId}`)) ||
+          existingKeys.has(`${orderId}:${plan.variantId}:${normSlot}`) ||
+          (qty === 1 && existingKeys.has(`${orderId}:${plan.variantId}`));
+
+        drafts.push({
+          dedupeKey,
+          orderId,
+          saleDate,
+          orderStatus: status || "—",
+          customerNumber: custNum,
+          customerName: String(
+            order["full_name"] || billing["legalName"] || cust?.["full_name"] || "Cliente",
+          ).trim(),
+          customerEmail:
+            String(order["email"] || billing["email"] || cust?.["email"] || "").trim() || null,
+          customerPhone: String(order["phone"] || cust?.["phone"] || "").trim() || null,
+          variantId: plan.variantId,
+          variantName: plan.variantName,
+          platform: plan.platform,
+          renewalKind: plan.renewalKind,
+          renewalPeriod: plan.renewalPeriod,
+          unitName: slotUnitName,
+          imei,
+          iccid,
+          simPhone,
+          amount: plan.amount,
+          renewalDate,
+          alreadyExists,
+          sourceLabel: plan.sourceLabel,
+        });
+      }
+    }
+  }
+
+  drafts.sort(
+    (a, b) =>
+      a.renewalDate.localeCompare(b.renewalDate) || a.customerName.localeCompare(b.customerName),
+  );
+  return drafts;
+}

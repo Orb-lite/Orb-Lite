@@ -241,7 +241,7 @@ function RenovacionesPage() {
           </div>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" asChild>
-              <Link to="/crm">Solicitudes</Link>
+              <Link to="/crm">Solicitudes / Facturación</Link>
             </Button>
             <Button size="sm" variant="outline" asChild>
               <Link to="/clientes">Clientes</Link>

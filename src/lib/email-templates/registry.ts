@@ -10,6 +10,7 @@ import { template as demoWialonTemplate } from "./demo-wialon";
 import { template as reporteVisitasTemplate } from "./reporte-visitas";
 import { template as alertaEventoTemplate } from "./alerta-evento";
 import { template as reporteProgramadoTemplate } from "./reporte-programado";
+import { template as facturaRenovacionTemplate } from "./factura-renovacion";
 
 export interface TemplateEntry {
   component: ComponentType<any>;
@@ -36,4 +37,5 @@ export const TEMPLATES: Record<string, TemplateEntry> = {
   "reporte-visitas": reporteVisitasTemplate,
   "alerta-evento": alertaEventoTemplate,
   "reporte-programado": reporteProgramadoTemplate,
+  "factura-renovacion": facturaRenovacionTemplate,
 };

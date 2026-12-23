@@ -4,6 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import {
   AlertTriangle,
   ArrowRightLeft,
+  CalendarClock,
   CheckCircle2,
   CreditCard,
   FileKey2,
@@ -45,10 +46,12 @@ import {
   briskRecordPayment,
 } from "@/lib/brisk-invoicing.functions";
 import { csdDelete, csdGetStatus, csdValidateAndSave } from "@/lib/csd.functions";
+import { CfdiOrbLitePdfPanel } from "@/components/crm-cfdi-pdf-panel";
+import { CrmRenewalSchedulerPanel } from "@/components/crm-renewal-scheduler-panel";
 import { FactyCfdiPanel } from "@/components/crm-facty-panel";
 import { mxn } from "@/components/solicitud-card";
 
-type SubTab = "facty" | "facturas" | "nueva" | "cotizaciones" | "csd";
+type SubTab = "facty" | "renovaciones" | "pdf" | "facturas" | "nueva" | "cotizaciones" | "csd";
 
 interface DraftLine {
   id: string;
@@ -250,6 +253,24 @@ export function CrmInvoicingTab({
         </Button>
         <Button
           size="sm"
+          variant={subTab === "renovaciones" ? "default" : "outline"}
+          onClick={() => setSubTab("renovaciones")}
+          className="gap-1.5"
+        >
+          <CalendarClock className="h-3.5 w-3.5" />
+          Renovaciones auto
+        </Button>
+        <Button
+          size="sm"
+          variant={subTab === "pdf" ? "default" : "outline"}
+          onClick={() => setSubTab("pdf")}
+          className="gap-1.5"
+        >
+          <FileText className="h-3.5 w-3.5" />
+          PDF ORB-LITE
+        </Button>
+        <Button
+          size="sm"
           variant={subTab === "csd" ? "default" : "outline"}
           onClick={() => setSubTab("csd")}
           className="gap-1.5"
@@ -288,6 +309,10 @@ export function CrmInvoicingTab({
 
       {subTab === "facty" ? (
         <FactyCfdiPanel solicitudes={solicitudes} />
+      ) : subTab === "renovaciones" ? (
+        <CrmRenewalSchedulerPanel />
+      ) : subTab === "pdf" ? (
+        <CfdiOrbLitePdfPanel />
       ) : subTab === "facturas" ? (
         <InvoicesPanel connected={Boolean(statusQuery.data?.connected)} />
       ) : subTab === "nueva" ? (

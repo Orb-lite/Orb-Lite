@@ -1,0 +1,587 @@
+$ git status
+git add .
+git commit -m "Actualización: Facty CFDI 4.0, bóveda CSD y optimización de build"
+git push origin main
+On branch main
+Your branch is up to date with 'origin/main'.
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+        modified:   .env.example
+        modified:   .github/workflows/gitguardian.yaml
+        modified:   .gitignore
+        modified:   .npmrc
+        modified:   .prettierignore
+        modified:   .prettierrc
+        modified:   README.md
+        modified:   api/index.js
+        modified:   app-server.mjs
+        modified:   components.json
+        modified:   eslint.config.js
+        modified:   firebase-applet-config.json
+        modified:   index.html
+        modified:   metadata.json
+        modified:   package-lock.json
+        modified:   package.json
+        modified:   public/robots.txt
+        modified:   roadmap.md
+        modified:   scripts/prepare-dist.d.ts
+        modified:   scripts/prepare-dist.mjs
+        modified:   src/assets/orb-full-logo.jpg.asset.json
+        modified:   src/assets/orb-lite-logo.jpg.asset.json
+        modified:   src/components/ExportButton.tsx
+        modified:   src/components/GmailConnectBar.tsx
+        modified:   src/components/RenewalGmailPanel.tsx
+        modified:   src/components/assistant/assistant-chat.tsx
+        modified:   src/components/billing-form.tsx
+        modified:   src/components/cart-drawer.tsx
+        modified:   src/components/catalog-grid.tsx
+        modified:   src/components/constancia-upload.tsx
+        modified:   src/components/crm-demo-requests.tsx
+        modified:   src/components/crm-demo-users.tsx
+        modified:   src/components/crm-email-scheduler-tab.tsx
+        modified:   src/components/crm-manual-forms.tsx
+        modified:   src/components/crm-telemetry-tab.tsx
+        modified:   src/components/crm/CrmHardwareCommands.tsx
+        modified:   src/components/customer-block.tsx
+        modified:   src/components/maps/RouteBuilderMap.tsx
+        modified:   src/components/pickup-form.tsx
+        modified:   src/components/product-card.tsx
+        modified:   src/components/renewal-form.tsx
+        modified:   src/components/shipping-form.tsx
+        modified:   src/components/site-chrome.tsx
+        modified:   src/components/solicitud-card.tsx
+        modified:   src/components/ui/accordion.tsx
+        modified:   src/components/ui/alert-dialog.tsx
+        modified:   src/components/ui/alert.tsx
+        modified:   src/components/ui/aspect-ratio.tsx
+        modified:   src/components/ui/avatar.tsx
+        modified:   src/components/ui/badge.tsx
+        modified:   src/components/ui/breadcrumb.tsx
+        modified:   src/components/ui/button.tsx
+        modified:   src/components/ui/calendar.tsx
+        modified:   src/components/ui/card.tsx
+        modified:   src/components/ui/carousel.tsx
+        modified:   src/components/ui/chart.tsx
+        modified:   src/components/ui/checkbox.tsx
+        modified:   src/components/ui/collapsible.tsx
+        modified:   src/components/ui/command.tsx
+        modified:   src/components/ui/context-menu.tsx
+        modified:   src/components/ui/dialog.tsx
+        modified:   src/components/ui/drawer.tsx
+        modified:   src/components/ui/dropdown-menu.tsx
+        modified:   src/components/ui/form.tsx
+        modified:   src/components/ui/hover-card.tsx
+        modified:   src/components/ui/input-otp.tsx
+        modified:   src/components/ui/input.tsx
+        modified:   src/components/ui/label.tsx
+        modified:   src/components/ui/menubar.tsx
+        modified:   src/components/ui/navigation-menu.tsx
+        modified:   src/components/ui/pagination.tsx
+        modified:   src/components/ui/popover.tsx
+        modified:   src/components/ui/progress.tsx
+        modified:   src/components/ui/radio-group.tsx
+        modified:   src/components/ui/resizable.tsx
+        modified:   src/components/ui/scroll-area.tsx
+        modified:   src/components/ui/select.tsx
+        modified:   src/components/ui/separator.tsx
+        modified:   src/components/ui/sheet.tsx
+        modified:   src/components/ui/sidebar.tsx
+        modified:   src/components/ui/skeleton.tsx
+        modified:   src/components/ui/slider.tsx
+        modified:   src/components/ui/sonner.tsx
+        modified:   src/components/ui/switch.tsx
+        modified:   src/components/ui/table.tsx
+        modified:   src/components/ui/tabs.tsx
+        modified:   src/components/ui/textarea.tsx
+        modified:   src/components/ui/toggle-group.tsx
+        modified:   src/components/ui/toggle.tsx
+        modified:   src/components/ui/tooltip.tsx
+        modified:   src/components/wialon-guard.tsx
+        modified:   src/components/wialon-map.tsx
+        modified:   src/components/wialon-unit-detail.tsx
+        modified:   src/components/wialon/AlertNotificationSystem.tsx
+        modified:   src/components/wialon/DynamicTrack.tsx
+        modified:   src/components/wialon/PlatformHeader.tsx
+        modified:   src/components/wialon/ReportChart.tsx
+        modified:   src/components/wialon/RouteBuilderMap.tsx
+        modified:   src/components/wialon/RouteBuilderModal.tsx
+        modified:   src/components/wialon/SensorCard.tsx
+        modified:   src/components/wialon/SharedRouteMap.tsx
+        modified:   src/components/wialon/SharedUnitLiveMap.tsx
+        modified:   src/components/wialon/StaticRouteMap.tsx
+        modified:   src/components/wialon/UnitSelector.tsx
+        modified:   src/config/wialon.ts
+        modified:   src/data/catalog.ts
+        modified:   src/data/news.ts
+        modified:   src/hooks/use-mobile.tsx
+        modified:   src/hooks/useWialonRoutes.ts
+        modified:   src/hooks/useWialonSession.ts
+        modified:   src/hooks/useWialonUnits.ts
+        modified:   src/integrations/supabase/auth-attacher.ts
+        modified:   src/integrations/supabase/auth-middleware.ts
+        modified:   src/integrations/supabase/client.server.ts
+        modified:   src/integrations/supabase/client.ts
+        modified:   src/integrations/supabase/cron-auth.ts
+        modified:   src/integrations/supabase/previewAuthStorage.ts
+        modified:   src/integrations/supabase/types.ts
+        modified:   src/lib/alert-email.functions.ts
+        modified:   src/lib/assistant.functions.ts
+        modified:   src/lib/assistant.server.ts
+        modified:   src/lib/constancia-analisis.server.ts
+        modified:   src/lib/constancia-validez.ts
+        modified:   src/lib/constancia.functions.ts
+        modified:   src/lib/crm-access.functions.ts
+        modified:   src/lib/crm-session.ts
+        modified:   src/lib/crm.functions.ts
+        modified:   src/lib/customers.functions.ts
+        modified:   src/lib/date-format.ts
+        modified:   src/lib/demo.functions.ts
+        modified:   src/lib/email-templates/alerta-evento.tsx
+        modified:   src/lib/email-templates/aviso-adeudo.tsx
+        modified:   src/lib/email-templates/aviso-renovacion.tsx
+        modified:   src/lib/email-templates/codigo-acceso-crm.tsx
+        modified:   src/lib/email-templates/comprobante-venta.tsx
+        modified:   src/lib/email-templates/confirmacion-pedido.tsx
+        modified:   src/lib/email-templates/demo-wialon.tsx
+        modified:   src/lib/email-templates/nuevo-pedido.tsx
+        modified:   src/lib/email-templates/registry.ts
+        modified:   src/lib/email-templates/reporte-programado.tsx
+        modified:   src/lib/email-templates/reporte-visitas.tsx
+        modified:   src/lib/email-templates/resumen-pendientes.tsx
+        modified:   src/lib/email-templates/send-email.ts
+        modified:   src/lib/error-capture.ts
+        modified:   src/lib/error-page.ts
+        modified:   src/lib/excel-export.ts
+        modified:   src/lib/geocoding.ts
+        modified:   src/lib/geofences.functions.ts
+        modified:   src/lib/gmail-auth.ts
+        modified:   src/lib/gmail.server.ts
+        modified:   src/lib/google-maps.server.ts
+        modified:   src/lib/hardware-commands.functions.ts
+        modified:   src/lib/hierarchy.server.ts
+        modified:   src/lib/lovable-error-reporting.ts
+        modified:   src/lib/map-layers.ts
+        modified:   src/lib/order.functions.ts
+        modified:   src/lib/panel.functions.ts
+        modified:   src/lib/platform-user.functions.ts
+        modified:   src/lib/renovaciones.server.ts
+        modified:   src/lib/report-pdf.server.ts
+        modified:   src/lib/route-share.functions.ts
+        modified:   src/lib/scheduled-emails.functions.ts
+        modified:   src/lib/scheduled-emails.server.ts
+        modified:   src/lib/shopify.ts
+        modified:   src/lib/telemetry-swarm.functions.ts
+        modified:   src/lib/unit-share.functions.ts
+        modified:   src/lib/unit-share.server.ts
+        modified:   src/lib/user-routes.server.ts
+        modified:   src/lib/utils.ts
+        modified:   src/lib/whatsapp.ts
+        modified:   src/lib/wialon-client-api.ts
+        modified:   src/lib/wialon-commands.functions.ts
+        modified:   src/lib/wialon-hardware-catalog.ts
+        modified:   src/lib/wialon-session.ts
+        modified:   src/lib/wialon-unit-commands.functions.ts
+        modified:   src/lib/wialon-visibility.ts
+        modified:   src/lib/wialon.functions.ts
+        modified:   src/lib/wialon.server.ts
+        modified:   src/main.tsx
+        modified:   src/routeTree.gen.ts
+        modified:   src/router.tsx
+        modified:   src/routes/README.md
+        modified:   src/routes/__root.tsx
+        modified:   src/routes/_authenticated/clientes.tsx
+        modified:   src/routes/_authenticated/crm.tsx
+        modified:   src/routes/_authenticated/renovaciones.tsx
+        modified:   src/routes/_authenticated/route.tsx
+        modified:   src/routes/_authenticated/routes.tsx
+        modified:   src/routes/acceso-crm.tsx
+        modified:   src/routes/api/logs.ts
+        modified:   src/routes/api/public/cron/avisos-renovacion.ts
+        modified:   src/routes/api/public/cron/reportes-programados.ts
+        modified:   src/routes/api/public/cron/resumen-pendientes.ts
+        modified:   src/routes/api/public/gmail/renewals.ts
+        modified:   src/routes/api/public/gmail/send-report.ts
+        modified:   src/routes/api/public/gmail/send-test-suite.ts
+        modified:   src/routes/auth.tsx
+        modified:   src/routes/contacto.tsx
+        modified:   src/routes/demo.tsx
+        modified:   src/routes/faq.tsx
+        modified:   src/routes/index.tsx
+        modified:   src/routes/lovable/email/transactional/preview.ts
+        modified:   src/routes/noticias.tsx
+        modified:   src/routes/panel.$token.tsx
+        modified:   src/routes/plataforma.tsx
+        modified:   src/routes/rastreo.$token.tsx
+        modified:   src/routes/ruta.$token.tsx
+        modified:   src/routes/servicios.tsx
+        modified:   src/routes/terminos.tsx
+        modified:   src/routes/tienda.tsx
+        modified:   src/routes/wialon.alertas.tsx
+        modified:   src/routes/wialon.callback.tsx
+        modified:   src/routes/wialon.cms.tsx
+        modified:   src/routes/wialon.comandos.tsx
+        modified:   src/routes/wialon.compartir.tsx
+        modified:   src/routes/wialon.geocercas.tsx
+        modified:   src/routes/wialon.historial.tsx
+        modified:   src/routes/wialon.index.tsx
+        modified:   src/routes/wialon.mapa.tsx
+        modified:   src/routes/wialon.reportes.tsx
+        modified:   src/routes/wialon.rutas.tsx
+        modified:   src/routes/wialon.swarm.tsx
+        modified:   src/routes/wialon.tsx
+        modified:   src/routes/wialon.unidades.tsx
+        modified:   src/routes/wialon.usuarios.tsx
+        modified:   src/routes/wialon.video.tsx
+        modified:   src/server.ts
+        modified:   src/start.ts
+        modified:   src/stores/cartStore.ts
+        modified:   src/styles.css
+        modified:   src/types/database.ts
+        modified:   src/utils/tokenParser.ts
+        modified:   supabase/config.toml
+        modified:   supabase/functions/wialon-proxy/index.ts
+        modified:   supabase/migrations/20260902050730_03cd6309-5842-4cca-b72e-d84e298cbbb7.sql
+        modified:   supabase/migrations/20260902051041_9f18998b-39d2-4c30-829d-425ead3553a6.sql
+        modified:   supabase/migrations/20260902051105_8b05146b-b848-44f8-a132-c0f69ba48bc1.sql
+        modified:   supabase/migrations/20260902051429_b7713677-1673-4205-9a9c-b2e47a9f8571.sql
+        modified:   supabase/migrations/20260902061917_aa3c273d-5524-4121-a83b-2ebb27a8e4f1.sql
+        modified:   supabase/migrations/20260903153556_00ac82ad-80f4-456f-88b9-2db87219f31e.sql
+        modified:   supabase/migrations/20260903153808_c8db9636-b135-4834-afca-dc2fb9f2f9ee.sql
+        modified:   supabase/migrations/20260914164302_9638514d-2d65-4321-af31-8398f275ee72.sql
+        modified:   supabase/migrations/20260915044825_a3be3d27-9f0c-46ba-8e00-e813eea24500.sql
+        modified:   supabase/migrations/20260915050954_d0a388a9-45ed-493b-9a89-648881ba8e2b.sql
+        modified:   supabase/migrations/20260923004718_3a81f167-4bac-40b7-860a-89d72c87f94d.sql
+        modified:   supabase/migrations/20260926040805_0467e74c-a282-4c28-bda8-34def7e81017.sql
+        modified:   supabase/migrations/20260928001200_create_hardware_commands.sql
+        modified:   supabase/migrations/20261002_allow_public_inserts.sql
+        modified:   supabase/migrations/20261003000000_create_platform_users.sql
+        modified:   supabase/migrations/20261004000000_allow_crm_access_codes.sql
+        modified:   supabase/migrations/20261007000000_allow_user_routes_and_alerts.sql
+        modified:   supabase/migrations/20261215000000_scheduled_emails_and_crons.sql
+        modified:   tsconfig.json
+        modified:   vercel.json
+        modified:   vite.config.ts
+        modified:   wrangler.json
+        modified:   wrangler.jsonc
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+        public/assets/aistudio/image_0ed0e94a.png
+        public/assets/aistudio/image_14524fa3.png
+        public/assets/aistudio/image_39431aa6.png
+        public/assets/aistudio/image_821c4258.png
+        src/components/crm-facty-panel.tsx
+        src/components/crm-invoicing-tab.tsx
+        src/lib/assistant-exec.server.ts
+        src/lib/brisk-invoicing.functions.ts
+        src/lib/brisk-invoicing.server.ts
+        src/lib/crm-auth.server.ts
+        src/lib/csd.functions.ts
+        src/lib/csd.server.ts
+        src/lib/facty.functions.ts
+        src/lib/facty.server.ts
+        src/routes/api/public/assistant.ts
+        supabase/migrations/20261222000000_sat_csd_vault.sql
+
+no changes added to commit (use "git add" and/or "git commit -a")
+warning: in the working copy of '.env.example', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of '.github/workflows/gitguardian.yaml', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of '.gitignore', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of '.npmrc', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of '.prettierignore', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of '.prettierrc', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'api/index.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'app-server.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'components.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'eslint.config.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'firebase-applet-config.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'index.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'metadata.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'package-lock.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'package.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'public/robots.txt', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'roadmap.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'scripts/prepare-dist.d.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'scripts/prepare-dist.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/assets/orb-full-logo.jpg.asset.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/assets/orb-lite-logo.jpg.asset.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ExportButton.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/GmailConnectBar.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/RenewalGmailPanel.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/assistant/assistant-chat.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/billing-form.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/cart-drawer.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/catalog-grid.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/constancia-upload.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/crm-demo-requests.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/crm-demo-users.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/crm-email-scheduler-tab.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/crm-manual-forms.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/crm-telemetry-tab.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/crm/CrmHardwareCommands.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/customer-block.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/maps/RouteBuilderMap.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/pickup-form.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/product-card.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/renewal-form.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/shipping-form.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/site-chrome.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/solicitud-card.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/accordion.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/alert-dialog.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/alert.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/aspect-ratio.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/avatar.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/badge.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/breadcrumb.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/button.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/calendar.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/card.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/carousel.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/chart.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/checkbox.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/collapsible.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/command.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/context-menu.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/dialog.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/drawer.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/dropdown-menu.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/form.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/hover-card.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/input-otp.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/input.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/label.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/menubar.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/navigation-menu.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/pagination.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/popover.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/progress.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/radio-group.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/resizable.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/scroll-area.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/select.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/separator.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/sheet.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/sidebar.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/skeleton.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/slider.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/sonner.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/switch.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/table.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/tabs.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/textarea.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/toggle-group.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/toggle.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ui/tooltip.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon-guard.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon-map.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon-unit-detail.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon/AlertNotificationSystem.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon/DynamicTrack.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon/PlatformHeader.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon/ReportChart.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon/RouteBuilderMap.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon/RouteBuilderModal.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon/SensorCard.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon/SharedRouteMap.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon/SharedUnitLiveMap.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon/StaticRouteMap.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/wialon/UnitSelector.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/config/wialon.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/data/catalog.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/data/news.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/hooks/use-mobile.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/hooks/useWialonRoutes.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/hooks/useWialonSession.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/hooks/useWialonUnits.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/integrations/supabase/auth-attacher.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/integrations/supabase/auth-middleware.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/integrations/supabase/client.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/integrations/supabase/client.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/integrations/supabase/cron-auth.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/integrations/supabase/previewAuthStorage.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/integrations/supabase/types.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/alert-email.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/assistant.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/assistant.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/constancia-analisis.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/constancia-validez.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/constancia.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/crm-access.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/crm-session.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/crm.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/customers.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/date-format.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/demo.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/alerta-evento.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/aviso-adeudo.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/aviso-renovacion.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/codigo-acceso-crm.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/comprobante-venta.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/confirmacion-pedido.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/demo-wialon.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/nuevo-pedido.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/registry.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/reporte-programado.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/reporte-visitas.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/resumen-pendientes.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/email-templates/send-email.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/error-capture.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/error-page.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/excel-export.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/geocoding.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/geofences.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/gmail-auth.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/gmail.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/google-maps.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/hardware-commands.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/hierarchy.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/lovable-error-reporting.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/map-layers.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/order.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/panel.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/platform-user.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/renovaciones.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/report-pdf.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/route-share.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/scheduled-emails.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/scheduled-emails.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/shopify.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/telemetry-swarm.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/unit-share.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/unit-share.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/user-routes.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/utils.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/whatsapp.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/wialon-client-api.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/wialon-commands.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/wialon-hardware-catalog.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/wialon-session.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/wialon-unit-commands.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/wialon-visibility.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/wialon.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/wialon.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/main.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routeTree.gen.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/router.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/README.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/__root.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/_authenticated/clientes.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/_authenticated/crm.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/_authenticated/renovaciones.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/_authenticated/route.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/_authenticated/routes.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/acceso-crm.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/api/logs.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/api/public/cron/avisos-renovacion.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/api/public/cron/reportes-programados.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/api/public/cron/resumen-pendientes.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/api/public/gmail/renewals.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/api/public/gmail/send-report.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/api/public/gmail/send-test-suite.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/auth.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/contacto.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/demo.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/faq.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/index.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/lovable/email/transactional/preview.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/noticias.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/panel.$token.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/plataforma.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/rastreo.$token.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/ruta.$token.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/servicios.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/terminos.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/tienda.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.alertas.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.callback.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.cms.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.comandos.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.compartir.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.geocercas.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.historial.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.index.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.mapa.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.reportes.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.rutas.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.swarm.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.unidades.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.usuarios.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/wialon.video.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/start.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/stores/cartStore.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/styles.css', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/types/database.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/utils/tokenParser.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/config.toml', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/functions/wialon-proxy/index.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260902050730_03cd6309-5842-4cca-b72e-d84e298cbbb7.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260902051041_9f18998b-39d2-4c30-829d-425ead3553a6.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260902051105_8b05146b-b848-44f8-a132-c0f69ba48bc1.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260902051429_b7713677-1673-4205-9a9c-b2e47a9f8571.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260902061917_aa3c273d-5524-4121-a83b-2ebb27a8e4f1.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260903153556_00ac82ad-80f4-456f-88b9-2db87219f31e.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260903153808_c8db9636-b135-4834-afca-dc2fb9f2f9ee.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260914164302_9638514d-2d65-4321-af31-8398f275ee72.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260915044825_a3be3d27-9f0c-46ba-8e00-e813eea24500.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260915050954_d0a388a9-45ed-493b-9a89-648881ba8e2b.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260923004718_3a81f167-4bac-40b7-860a-89d72c87f94d.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260926040805_0467e74c-a282-4c28-bda8-34def7e81017.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20260928001200_create_hardware_commands.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20261002_allow_public_inserts.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20261003000000_create_platform_users.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20261004000000_allow_crm_access_codes.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20261007000000_allow_user_routes_and_alerts.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20261215000000_scheduled_emails_and_crons.sql', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'tsconfig.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vercel.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vite.config.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'wrangler.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'wrangler.jsonc', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/crm-facty-panel.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/crm-invoicing-tab.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/assistant-exec.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/brisk-invoicing.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/brisk-invoicing.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/crm-auth.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/csd.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/csd.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/facty.functions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/lib/facty.server.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/api/public/assistant.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'supabase/migrations/20261222000000_sat_csd_vault.sql', LF will be replaced by CRLF the next time Git touches it
+[main 38a6565] Actualización: Facty CFDI 4.0, bóveda CSD y optimización de build
+ 30 files changed, 5694 insertions(+), 706 deletions(-)
+ create mode 100644 public/assets/aistudio/image_0ed0e94a.png
+ create mode 100644 public/assets/aistudio/image_14524fa3.png
+ create mode 100644 public/assets/aistudio/image_39431aa6.png
+ create mode 100644 public/assets/aistudio/image_821c4258.png
+ create mode 100644 src/components/crm-facty-panel.tsx
+ create mode 100644 src/components/crm-invoicing-tab.tsx
+ create mode 100644 src/lib/assistant-exec.server.ts
+ create mode 100644 src/lib/brisk-invoicing.functions.ts
+ create mode 100644 src/lib/brisk-invoicing.server.ts
+ create mode 100644 src/lib/crm-auth.server.ts
+ create mode 100644 src/lib/csd.functions.ts
+ create mode 100644 src/lib/csd.server.ts
+ create mode 100644 src/lib/facty.functions.ts
+ create mode 100644 src/lib/facty.server.ts
+ create mode 100644 src/routes/api/public/assistant.ts
+ create mode 100644 supabase/migrations/20261222000000_sat_csd_vault.sql
+Enumerating objects: 77, done.
+Counting objects: 100% (77/77), done.
+Delta compression using up to 16 threads
+Compressing objects: 100% (45/45), done.
+Writing objects: 100% (47/47), 377.33 KiB | 17.97 MiB/s, done.
+Total 47 (delta 25), reused 0 (delta 0), pack-reused 0 (from 0)
+remote: Resolving deltas: 100% (25/25), completed with 24 local objects.
+To https://github.com/Orb-lite/Orb-Lite.git
+   437ddb4..38a6565  main -> main
+
+dimpz@Isaac MINGW64 ~/Downloads/Orb-Lite (main)
+$
