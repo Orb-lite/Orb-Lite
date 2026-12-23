@@ -14,6 +14,10 @@ import {
   renewalApplyBackfillFromSales,
   renewalPreviewBackfillFromSales,
 } from "@/lib/renewal-invoicing.functions";
+import {
+  formatRenewalServiceTypeLabel,
+  type RenewalPlatformCode,
+} from "@/lib/renewal-scope";
 
 async function getCrmAccessToken(): Promise<string> {
   const { data } = await supabase.auth.getSession();
@@ -30,10 +34,17 @@ function isIvanMaya(draft: DerivedRenewalDraft): boolean {
 }
 
 function autoOmitFirstTwoIvanMaya(drafts: DerivedRenewalDraft[]): Set<string> {
-  const ivanSorted = drafts
+  const ivanPending = drafts
     .filter((d) => !d.alreadyExists && isIvanMaya(d))
     .sort((a, b) => a.saleDate.localeCompare(b.saleDate) || a.orderId.localeCompare(b.orderId));
-  return new Set(ivanSorted.slice(0, 2).map((d) => d.dedupeKey));
+  // Nunca omitir equipos de la factura consolidada de 4 unidades (#MAN-MXZE6ES3)
+  const candidates = ivanPending.filter(
+    (d) => !d.orderId.toUpperCase().includes("MAN-MXZE6ES3"),
+  );
+  if (ivanPending.length <= 4 && candidates.length === 0) {
+    return new Set();
+  }
+  return new Set(candidates.slice(0, 2).map((d) => d.dedupeKey));
 }
 
 export function CrmRenewalBackfillCard() {
@@ -137,6 +148,12 @@ export function CrmRenewalBackfillCard() {
       else next.add(key);
       return next;
     });
+  };
+
+  const updateDraft = (key: string, patch: Partial<DerivedRenewalDraft>) => {
+    setDrafts((prev) =>
+      prev ? prev.map((d) => (d.dedupeKey === key ? { ...d, ...patch } : d)) : prev,
+    );
   };
 
   const toggleOmitIvan = (checked: boolean) => {
@@ -304,6 +321,9 @@ export function CrmRenewalBackfillCard() {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-medium text-foreground">{d.customerName}</span>
                           <Badge variant="outline">{d.platform}</Badge>
+                          <Badge variant="outline">
+                            {formatRenewalServiceTypeLabel(d.renewalKind)}
+                          </Badge>
                           <Badge variant="secondary">
                             {formatBillingPeriodLabel(d.renewalPeriod)}
                           </Badge>
@@ -321,6 +341,9 @@ export function CrmRenewalBackfillCard() {
                         <p className="text-foreground">
                           {d.variantName}
                           {d.unitName ? ` · ${d.unitName}` : ""}
+                          {d.imei ? (
+                            <span className="font-mono text-muted-foreground"> · IMEI {d.imei}</span>
+                          ) : null}
                         </p>
                         <p className="text-muted-foreground">
                           Venta #{d.orderId} ({d.saleDate}, {d.orderStatus}) · {d.sourceLabel}
@@ -329,11 +352,59 @@ export function CrmRenewalBackfillCard() {
                       </div>
                     </div>
 
-                    <div className="text-right space-y-0.5">
+                    <div className="flex flex-col items-end gap-1.5">
                       <p className="font-semibold text-foreground">{mxn(d.amount)}</p>
-                      <p className="font-mono text-[11px] text-primary">
-                        Renueva: {d.renewalDate}
-                      </p>
+                      {d.alreadyExists ? (
+                        <p className="font-mono text-[11px] text-primary">
+                          Renueva: {d.renewalDate}
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <select
+                            aria-label="Plataforma"
+                            value={d.platform}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              updateDraft(d.dedupeKey, {
+                                platform: e.target.value as RenewalPlatformCode,
+                              })
+                            }
+                            className="h-7 rounded border border-border bg-background px-2 text-[11px] text-foreground"
+                          >
+                            <option value="ORB-LITE">ORB-LITE</option>
+                            <option value="ORB-FULL">ORB-FULL</option>
+                          </select>
+                          <select
+                            aria-label="Tipo de servicio"
+                            value={d.renewalKind}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              updateDraft(d.dedupeKey, {
+                                renewalKind: e.target.value as "platform" | "sim" | "both",
+                              })
+                            }
+                            className="h-7 rounded border border-border bg-background px-2 text-[11px] text-foreground"
+                          >
+                            <option value="platform">Plataforma</option>
+                            <option value="sim">Chip / SIM</option>
+                            <option value="both">Plataforma + Chip</option>
+                          </select>
+                          <input
+                            type="month"
+                            aria-label="Mes de renovación"
+                            value={d.renewalDate.slice(0, 7)}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => {
+                              if (/^\d{4}-(0[1-9]|1[0-2])$/.test(e.target.value)) {
+                                updateDraft(d.dedupeKey, {
+                                  renewalDate: `${e.target.value}-01`,
+                                });
+                              }
+                            }}
+                            className="h-7 rounded border border-border bg-background px-2 font-mono text-[11px] text-primary"
+                          />
+                        </div>
+                      )}
                     </div>
                   </label>
                 );

@@ -3,7 +3,12 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { crmDeleteRenovacion, crmListRenovaciones, crmSaveRenovacion } from "@/lib/crm.functions";
+import {
+  crmConfirmRenewalPayment,
+  crmDeleteRenovacion,
+  crmListRenovaciones,
+  crmSaveRenovacion,
+} from "@/lib/crm.functions";
 import { PRODUCTS } from "@/data/catalog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,11 +50,12 @@ type Platform = "ORB-LITE" | "ORB-FULL";
 type Period = BillingPeriod;
 type Kind = "platform" | "sim" | "both";
 
-const STATUSES = ["activa", "por_vencer", "adeudo", "cancelada"] as const;
+const STATUSES = ["activa", "por_vencer", "adeudo", "pagada", "cancelada"] as const;
 const STATUS_LABEL: Record<(typeof STATUSES)[number], string> = {
   activa: "Activa",
   por_vencer: "Por vencer",
   adeudo: "Con adeudo",
+  pagada: "Pagada (cerrada)",
   cancelada: "Cancelada",
 };
 
@@ -109,6 +115,7 @@ function RenovacionesPage() {
   const list = useServerFn(crmListRenovaciones);
   const save = useServerFn(crmSaveRenovacion);
   const remove = useServerFn(crmDeleteRenovacion);
+  const confirmPayment = useServerFn(crmConfirmRenewalPayment);
 
   const [platform, setPlatform] = React.useState<Platform>("ORB-LITE");
   const [q, setQ] = React.useState("");
@@ -171,6 +178,26 @@ function RenovacionesPage() {
       queryClient.invalidateQueries({ queryKey: ["crm-renovaciones"] });
     },
     onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "No se pudo eliminar"),
+  });
+
+  const confirmPaymentMutation = useMutation({
+    mutationFn: (renewalId: string) => confirmPayment({ data: { renewalIds: [renewalId] } }),
+    onSuccess: (res) => {
+      const first = res.results?.[0];
+      if (first) {
+        toast.success(
+          first.alreadyScheduled
+            ? `Pago confirmado. El siguiente ciclo ya estaba programado para ${first.nextRenewalDate}.`
+            : `Pago confirmado. Siguiente cron order creado para ${first.nextRenewalDate} (${first.periodLabel}).`,
+        );
+      } else {
+        toast.success("Pago confirmado y siguiente ciclo programado.");
+      }
+      queryClient.invalidateQueries({ queryKey: ["crm-renovaciones"] });
+      queryClient.invalidateQueries({ queryKey: ["renewal-invoicing-overview"] });
+    },
+    onError: (e: unknown) =>
+      toast.error(e instanceof Error ? e.message : "No se pudo confirmar el pago"),
   });
 
   const rows: any[] = query.data?.rows ?? [];
@@ -489,29 +516,33 @@ function RenovacionesPage() {
               title={`Mensuales · ${platform}`}
               rows={monthly}
               onEdit={startEdit}
+              onConfirmPayment={(id) => confirmPaymentMutation.mutate(id)}
               onDelete={(id) => removal.mutate(id)}
-              pending={removal.isPending}
+              pending={removal.isPending || confirmPaymentMutation.isPending}
             />
             <Group
               title={`Trimestrales · ${platform}`}
               rows={quarterly}
               onEdit={startEdit}
+              onConfirmPayment={(id) => confirmPaymentMutation.mutate(id)}
               onDelete={(id) => removal.mutate(id)}
-              pending={removal.isPending}
+              pending={removal.isPending || confirmPaymentMutation.isPending}
             />
             <Group
               title={`Semestrales · ${platform}`}
               rows={semiannual}
               onEdit={startEdit}
+              onConfirmPayment={(id) => confirmPaymentMutation.mutate(id)}
               onDelete={(id) => removal.mutate(id)}
-              pending={removal.isPending}
+              pending={removal.isPending || confirmPaymentMutation.isPending}
             />
             <Group
               title={`Anuales · ${platform}`}
               rows={annual}
               onEdit={startEdit}
+              onConfirmPayment={(id) => confirmPaymentMutation.mutate(id)}
               onDelete={(id) => removal.mutate(id)}
-              pending={removal.isPending}
+              pending={removal.isPending || confirmPaymentMutation.isPending}
             />
           </div>
         )}
@@ -524,12 +555,14 @@ function Group({
   title,
   rows,
   onEdit,
+  onConfirmPayment,
   onDelete,
   pending,
 }: {
   title: string;
   rows: any[];
   onEdit: (row: any) => void;
+  onConfirmPayment: (id: string) => void;
   onDelete: (id: string) => void;
   pending: boolean;
 }) {
@@ -564,7 +597,13 @@ function Group({
                   { timeZone: "America/Mexico_City" },
                 )}
               </p>
-              <p className="text-xs text-muted-foreground">
+              <p
+                className={`text-xs ${
+                  row.status === "pagada"
+                    ? "font-medium text-emerald-500"
+                    : "text-muted-foreground"
+                }`}
+              >
                 {STATUS_LABEL[(row.status ?? "activa") as keyof typeof STATUS_LABEL] ?? row.status}
               </p>
             </div>
@@ -579,7 +618,16 @@ function Group({
             <Row label="Teléfono del cliente" value={row.customer_phone} />
           </div>
 
-          <div className="flex gap-2 pt-1">
+          <div className="flex flex-wrap gap-2 pt-1">
+            {row.status !== "pagada" && row.status !== "cancelada" && row.status !== "baja" ? (
+              <Button
+                size="sm"
+                disabled={pending}
+                onClick={() => onConfirmPayment(row.id)}
+              >
+                Confirmar pago → siguiente ciclo
+              </Button>
+            ) : null}
             <Button size="sm" variant="outline" onClick={() => onEdit(row)}>
               Editar
             </Button>

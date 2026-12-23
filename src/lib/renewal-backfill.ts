@@ -61,7 +61,7 @@ export function computeRenewalDateFromSale(
   return candidate.toISOString().slice(0, 10);
 }
 
-interface InferredPlan {
+export interface InferredPlan {
   variantId: string;
   variantName: string;
   platform: "ORB-LITE" | "ORB-FULL";
@@ -71,7 +71,7 @@ interface InferredPlan {
   sourceLabel: string;
 }
 
-function inferRenewalPlan(item: Record<string, any>): InferredPlan | null {
+export function inferRenewalPlan(item: Record<string, any>): InferredPlan | null {
   const variantId = String(item["variantId"] ?? item["variant_id"] ?? "").trim();
   const title = String(item["title"] ?? item["name"] ?? "").trim();
   const variantName = String(item["variantName"] ?? item["variant_name"] ?? "").trim();
@@ -142,7 +142,12 @@ function inferRenewalPlan(item: Record<string, any>): InferredPlan | null {
   const isSemiannual = /semestral|semiannual|6\s*mes/.test(combined);
   const isQuarterly = /trimestral|quarterly|3\s*mes/.test(combined);
   const isMonthly = /mensual|mes\b|monthly/.test(combined) && !isSemiannual && !isQuarterly;
-  const isFull = /orb.?full|wialon full|\bfull\b/.test(combined);
+  const normalizedVar = normalizeText(`${variantId} ${variantName}`);
+  const hasFullExplicit = /orb.?full|wialon full/.test(normalizedVar);
+  const hasLiteExplicit = /orb.?lite|wialon lite/.test(normalizedVar);
+  const isFull = hasFullExplicit
+    ? !hasLiteExplicit
+    : /orb.?full|wialon full|\bfull\b/.test(combined) && !/orb.?lite/.test(combined);
   const hasSim = /sim|chip|datos|m2m/.test(combined);
   const hasPlatform = /plataforma|licencia|wialon|monitoreo|orb|completa|servicio/.test(combined);
 
@@ -224,20 +229,25 @@ export function deriveRenewalsFromOrders(options: {
     }
   }
 
-  // Índice de renovaciones ya existentes para evitar duplicados
+  // Índice de renovaciones ya existentes para evitar duplicados sin ocultar
+  // múltiples equipos distintos dentro de un mismo pedido/variante (ej. IZCA).
   const existingKeys = new Set<string>();
+  const existingCoarseKeys = new Set<string>();
   const existingByImei = new Set<string>();
   const existingByIccid = new Set<string>();
   for (const r of existingRenovaciones) {
     const orderId = String(r["last_order_id"] ?? "").trim();
     const variantId = String(r["variant_id"] ?? "").trim();
     const unitName = normalizeText(r["unit_name"]);
-    if (orderId && variantId) {
-      existingKeys.add(`${orderId}:${variantId}:${unitName}`);
-      existingKeys.add(`${orderId}:${variantId}`);
-    }
     const imei = String(r["imei"] ?? "").trim();
     const iccid = String(r["iccid"] ?? "").trim();
+    if (orderId && variantId) {
+      if (unitName) {
+        existingKeys.add(`${orderId}:${variantId}:${unitName}`);
+      } else if (!imei && !iccid) {
+        existingCoarseKeys.add(`${orderId}:${variantId}`);
+      }
+    }
     if (imei && variantId) existingByImei.add(`${imei}:${variantId}`);
     if (iccid && variantId) existingByIccid.add(`${iccid}:${variantId}`);
   }
@@ -273,6 +283,7 @@ export function deriveRenewalsFromOrders(options: {
         order["notes"],
         order["order_id"],
         billing["legalName"],
+        billing["rfc"],
         billing["email"],
         cust?.["full_name"],
         cust?.["email"],
@@ -314,13 +325,13 @@ export function deriveRenewalsFromOrders(options: {
         const slotUnitName =
           baseUnitName || (qty > 1 ? `Equipo ${slot}/${qty} (Pedido ${orderId})` : null);
         const normSlot = normalizeText(slotUnitName);
-        const dedupeKey = `${orderId}:${plan.variantId}:${normSlot || slot}`;
+        const dedupeKey = `${orderId}:${plan.variantId}:${imei || normSlot || slot}`;
 
         const alreadyExists =
           (imei !== null && existingByImei.has(`${imei}:${plan.variantId}`)) ||
           (iccid !== null && existingByIccid.has(`${iccid}:${plan.variantId}`)) ||
-          existingKeys.has(`${orderId}:${plan.variantId}:${normSlot}`) ||
-          (qty === 1 && existingKeys.has(`${orderId}:${plan.variantId}`));
+          (normSlot !== "" && existingKeys.has(`${orderId}:${plan.variantId}:${normSlot}`)) ||
+          (qty === 1 && !imei && !iccid && !normSlot && existingCoarseKeys.has(`${orderId}:${plan.variantId}`));
 
         drafts.push({
           dedupeKey,

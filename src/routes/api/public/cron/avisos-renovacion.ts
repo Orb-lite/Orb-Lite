@@ -31,7 +31,7 @@ async function handle(request: Request) {
   let query = supabaseAdmin
     .from("renovaciones")
     .select("*")
-    .not("status", "in", "(baja,cancelada)");
+    .not("status", "in", "(baja,cancelada,pagada)");
 
   if (periodFilter) {
     query = query.eq("renewal_period", periodFilter);

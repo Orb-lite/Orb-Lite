@@ -51,17 +51,46 @@ export const crmUpdateSolicitud = createServerFn({ method: "POST" })
     assertCrmUser(context.claims);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    const { error } = await supabaseAdmin
+    const { data: updatedRow, error } = await supabaseAdmin
       .from("solicitudes")
       .update({
         status: data.status,
         notes: data.notes ?? null,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", data.id);
+      .eq("id", data.id)
+      .select("order_id, customer_number, full_name, email, phone, items, created_at, status")
+      .maybeSingle();
 
     if (error) throw new Error(error.message);
-    return { ok: true as const };
+
+    // Al confirmar la venta ("vendido"), asegurar que los cron orders existan
+    // marcados como pagados y cerrar cualquier ciclo anterior vencido del mismo equipo.
+    let cronSync: { created: number; updated: number; closedPrevious: number } | null = null;
+    if (data.status === "vendido" && updatedRow && Array.isArray(updatedRow.items)) {
+      try {
+        const { syncRenewalsFromOrder } = await import("@/lib/renovaciones.server");
+        cronSync = await syncRenewalsFromOrder(supabaseAdmin, {
+          orderId: String(updatedRow.order_id ?? data.id),
+          customerNumber:
+            updatedRow.customer_number !== null && updatedRow.customer_number !== undefined
+              ? Number(updatedRow.customer_number)
+              : null,
+          customerName: updatedRow.full_name ? String(updatedRow.full_name) : null,
+          customerEmail: updatedRow.email ? String(updatedRow.email) : null,
+          customerPhone: updatedRow.phone ? String(updatedRow.phone) : null,
+          saleDateIso: updatedRow.created_at
+            ? String(updatedRow.created_at)
+            : new Date().toISOString(),
+          items: updatedRow.items as Array<Record<string, unknown>>,
+          isPaid: true,
+        });
+      } catch (syncErr) {
+        console.error("No se pudo sincronizar el cron order al confirmar pago de venta", syncErr);
+      }
+    }
+
+    return { ok: true as const, cronSync };
   });
 
 export const crmListCustomers = createServerFn({ method: "POST" })
@@ -344,37 +373,21 @@ export const crmCreateSale = createServerFn({ method: "POST" })
     });
     if (error) throw new Error(error.message);
 
-    // Programa los avisos de renovación (10, 5, 3 y 1 día antes del corte).
+    // Genera los cron orders de renovación desde la venta (renovaciones, kits con 1 año incluido y líneas personalizadas).
     try {
-      const { registerRenewals } = await import("@/lib/renovaciones.server");
-      const renewalLines = data.items.flatMap((item) => {
-        if (item.variantId === "__custom__") return [];
-        const found = findVariant(item.variantId);
-        if (!found || found.product.category !== "RENOVATION") return [];
-        return [
-          {
-            variantId: item.variantId,
-            variantName: found.variant.name,
-            amount: item.unitPrice * item.quantity,
-            renewal: (item.renewal ?? null) as Record<string, string | null | undefined> | null,
-          },
-        ];
+      const { syncRenewalsFromOrder } = await import("@/lib/renovaciones.server");
+      await syncRenewalsFromOrder(supabaseAdmin, {
+        orderId,
+        customerNumber,
+        customerName: data.fullName,
+        customerEmail: data.email ?? data.billing?.email ?? null,
+        customerPhone: data.phone,
+        saleDateIso: new Date().toISOString(),
+        items: lines as Array<Record<string, unknown>>,
+        isPaid: data.status === "vendido",
       });
-      if (renewalLines.length > 0) {
-        await registerRenewals(
-          supabaseAdmin,
-          {
-            orderId,
-            customerNumber,
-            customerName: data.fullName,
-            customerEmail: data.email ?? data.billing?.email ?? null,
-            customerPhone: data.phone,
-          },
-          renewalLines,
-        );
-      }
     } catch (error) {
-      console.error("No se pudieron programar los avisos de renovación", error);
+      console.error("No se pudieron programar los cron orders de renovación", error);
     }
 
     // Comprobante de venta + resumen por correo (cliente y ventas@orb-lite.com)
@@ -621,7 +634,7 @@ export const crmLookupCustomer = createServerFn({ method: "POST" })
 
 /* ------------------------- Panel de renovaciones ------------------------- */
 
-const RENOVACION_STATUSES = ["activa", "por_vencer", "adeudo", "cancelada"] as const;
+const RENOVACION_STATUSES = ["activa", "por_vencer", "adeudo", "pagada", "cancelada"] as const;
 
 const renovacionSchema = z.object({
   id: z.string().uuid().nullish(),
@@ -727,6 +740,44 @@ export const crmDeleteRenovacion = createServerFn({ method: "POST" })
     const { error } = await supabaseAdmin.from("renovaciones").delete().eq("id", data.id);
     if (error) throw new Error(error.message);
     return { ok: true as const };
+  });
+
+/**
+ * Confirma el pago de una o varias renovaciones y crea automáticamente
+ * el siguiente cron order para el próximo periodo (+1, +3, +6 o +12 meses).
+ */
+export const crmConfirmRenewalPayment = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: unknown) =>
+    z
+      .object({
+        renewalIds: z.array(z.string().uuid()).min(1).max(200),
+        nextPeriod: z.enum(["monthly", "quarterly", "semiannual", "annual"]).optional(),
+        paidAt: z.string().trim().optional(),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data, context }) => {
+    assertCrmUser(context.claims);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { confirmRenewalPaymentAndScheduleNext } = await import("@/lib/renovaciones.server");
+
+    const results = [];
+    for (const renewalId of data.renewalIds) {
+      const res = await confirmRenewalPaymentAndScheduleNext(supabaseAdmin, {
+        renewalId,
+        paidAt: data.paidAt,
+        nextPeriod: data.nextPeriod,
+      });
+      results.push(res);
+    }
+
+    return {
+      ok: true as const,
+      confirmedCount: results.length,
+      scheduledCount: results.filter((r) => !r.alreadyScheduled).length,
+      results,
+    };
   });
 
 /* ------------------------- Usuarios demo Wialon ------------------------- */

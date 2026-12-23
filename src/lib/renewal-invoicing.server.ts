@@ -15,6 +15,13 @@ import {
   setCachedFactyClientId,
   validateSafeHttpsUrl,
 } from "@/lib/facty.server";
+import {
+  formatRenewalServiceTypeLabel,
+  matchRenewalAgainstScopeRules,
+  normalizeRenewalServiceType,
+  normalizeScopeRules,
+  type RenewalScopeRule,
+} from "@/lib/renewal-scope";
 import { isMissingTableError } from "@/lib/scheduled-emails.server";
 
 export const DEFAULT_TIMEZONE = "America/Mexico_City";
@@ -71,6 +78,7 @@ export interface RenewalBillingConfig {
   default_uso_cfdi: string;
   default_clave_prod_serv: string;
   default_clave_unidad: string;
+  scope_rules: RenewalScopeRule[];
   last_run_at: string | null;
   last_run_summary: RenewalLastRunSummary | null;
   updated_at: string | null;
@@ -93,6 +101,7 @@ export const DEFAULT_RENEWAL_BILLING_CONFIG: RenewalBillingConfig = {
   default_uso_cfdi: "G03",
   default_clave_prod_serv: "83111603",
   default_clave_unidad: "E48",
+  scope_rules: [],
   last_run_at: null,
   last_run_summary: null,
   updated_at: null,
@@ -104,6 +113,10 @@ export interface GroupedRenewalItem {
   label: string;
   description: string;
   platform: string;
+  serviceType: string;
+  serviceTypeLabel: string;
+  platformAccountId: string | null;
+  platformAccountName: string | null;
   unitName: string | null;
   imei: string | null;
   period: string;
@@ -263,6 +276,7 @@ export async function getRenewalBillingConfig(): Promise<{
       ...data,
       billing_cycle: normalizeBillingPeriod(data.billing_cycle, "monthly"),
       default_metodo_pago: data.default_metodo_pago === "PPD" ? "PPD" : "PUE",
+      scope_rules: normalizeScopeRules((data as Record<string, unknown>)["scope_rules"]),
     } as RenewalBillingConfig,
     migrationPending: false,
   };
@@ -285,41 +299,71 @@ export async function saveRenewalBillingConfig(
       | "default_uso_cfdi"
       | "default_clave_prod_serv"
       | "default_clave_unidad"
+      | "scope_rules"
     >
   >,
   updatedBy: string,
-): Promise<RenewalBillingConfig> {
+): Promise<{ config: RenewalBillingConfig; warning?: string | undefined }> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const normalizedScope =
+    "scope_rules" in patch ? normalizeScopeRules(patch.scope_rules) : undefined;
   const payload: Record<string, unknown> = {
     id: "default",
     ...patch,
+    ...(normalizedScope !== undefined ? { scope_rules: normalizedScope } : {}),
     updated_at: new Date().toISOString(),
     updated_by: updatedBy,
   };
+  const requestedCycle =
+    "billing_cycle" in payload
+      ? normalizeBillingPeriod(payload["billing_cycle"], "monthly")
+      : undefined;
+
   let { data, error } = await supabaseAdmin
     .from("renewal_billing_config")
     .upsert(payload, { onConflict: "id" })
     .select("*")
     .single();
 
-  // Si aún no se aplica la migración 20261223000000_cron_billing_periods.sql,
-  // guardar el resto de la configuración sin fallar.
-  if (error && isMissingColumnError(error) && "billing_cycle" in payload) {
-    const requestedCycle = normalizeBillingPeriod(payload["billing_cycle"], "monthly");
-    delete payload["billing_cycle"];
-    const retry = await supabaseAdmin
+  const missingCols: string[] = [];
+  // Reintentar sin columnas nuevas si aún no se aplican las migraciones opcionales en Supabase.
+  if (error && isMissingColumnError(error)) {
+    const errMsg = String(error.message || "").toLowerCase();
+    const retryPayload = { ...payload };
+    if ("scope_rules" in retryPayload && (errMsg.includes("scope_rules") || !errMsg.includes("billing_cycle"))) {
+      delete retryPayload["scope_rules"];
+      missingCols.push("scope_rules");
+    }
+    if ("billing_cycle" in retryPayload && errMsg.includes("billing_cycle")) {
+      delete retryPayload["billing_cycle"];
+      missingCols.push("billing_cycle");
+    }
+    let retry = await supabaseAdmin
       .from("renewal_billing_config")
-      .upsert(payload, { onConflict: "id" })
+      .upsert(retryPayload, { onConflict: "id" })
       .select("*")
       .single();
-    if (!retry.error && retry.data) {
-      return {
-        ...DEFAULT_RENEWAL_BILLING_CONFIG,
-        ...retry.data,
-        billing_cycle: requestedCycle,
-        default_metodo_pago: retry.data.default_metodo_pago === "PPD" ? "PPD" : "PUE",
-      } as RenewalBillingConfig;
+
+    if (retry.error && isMissingColumnError(retry.error) && "billing_cycle" in retryPayload) {
+      delete retryPayload["billing_cycle"];
+      missingCols.push("billing_cycle");
+      retry = await supabaseAdmin
+        .from("renewal_billing_config")
+        .upsert(retryPayload, { onConflict: "id" })
+        .select("*")
+        .single();
     }
+
+    if (retry.error && isMissingColumnError(retry.error) && "scope_rules" in retryPayload) {
+      delete retryPayload["scope_rules"];
+      missingCols.push("scope_rules");
+      retry = await supabaseAdmin
+        .from("renewal_billing_config")
+        .upsert(retryPayload, { onConflict: "id" })
+        .select("*")
+        .single();
+    }
+
     data = retry.data;
     error = retry.error;
   }
@@ -332,12 +376,37 @@ export async function saveRenewalBillingConfig(
   if (error) {
     throw new Error(error.message);
   }
-  return {
+
+  const warningParts: string[] = [];
+  if (missingCols.includes("billing_cycle")) {
+    warningParts.push("20261223000000_cron_billing_periods.sql");
+  }
+  if (missingCols.includes("scope_rules")) {
+    warningParts.push("20261223010000_renewal_scope_rules.sql");
+  }
+
+  const savedConfig = {
     ...DEFAULT_RENEWAL_BILLING_CONFIG,
     ...data,
-    billing_cycle: normalizeBillingPeriod(data.billing_cycle, "monthly"),
+    billing_cycle:
+      missingCols.includes("billing_cycle") && requestedCycle
+        ? requestedCycle
+        : normalizeBillingPeriod(data.billing_cycle, "monthly"),
     default_metodo_pago: data.default_metodo_pago === "PPD" ? "PPD" : "PUE",
+    scope_rules:
+      missingCols.includes("scope_rules") && normalizedScope !== undefined
+        ? normalizedScope
+        : normalizeScopeRules((data as Record<string, unknown>)["scope_rules"]),
   } as RenewalBillingConfig;
+
+  return {
+    config: savedConfig,
+    ...(warningParts.length > 0
+      ? {
+          warning: `Configuración guardada parcialmente. Aplica ${warningParts.join(" y ")} en Supabase para persistir los campos nuevos.`,
+        }
+      : {}),
+  };
 }
 
 export async function listRenewalInvoiceRuns(targetMonth?: string): Promise<{
@@ -410,7 +479,7 @@ export async function buildMonthlyRenewalGroups(
       .select("*")
       .gte("renewal_date", bounds.start)
       .lte("renewal_date", bounds.end)
-      .not("status", "in", "(baja,cancelada)")
+      .not("status", "in", "(baja,cancelada,pagada)")
       .order("renewal_date", { ascending: true }),
     supabaseAdmin
       .from("customers")
@@ -439,16 +508,24 @@ export async function buildMonthlyRenewalGroups(
     if (r.group_key) runByKey.set(r.group_key, r);
   }
 
+  const activeScopeRules = normalizeScopeRules(config.scope_rules);
+  const ruleMatchCounts = new Map<string, number>();
+
   const grouped = new Map<
     string,
     {
-      rows: any[];
+      rows: Array<{ row: any; matchedRule: RenewalScopeRule | null }>;
       customer: any | null;
       customerNumber: number | null;
     }
   >();
 
   for (const row of renRes.data ?? []) {
+    const scopeCheck = matchRenewalAgainstScopeRules(row, activeScopeRules, ruleMatchCounts);
+    if (!scopeCheck.matched) {
+      continue;
+    }
+
     const custNum =
       row.customer_number !== null && row.customer_number !== undefined
         ? Number(row.customer_number)
@@ -482,17 +559,21 @@ export async function buildMonthlyRenewalGroups(
     const groupKey = `${bounds.periodKey}:${keyPart}`;
     const existing = grouped.get(groupKey);
     if (existing) {
-      existing.rows.push(row);
+      existing.rows.push({ row, matchedRule: scopeCheck.matchedRule });
       if (!existing.customer && customer) existing.customer = customer;
     } else {
-      grouped.set(groupKey, { rows: [row], customer, customerNumber: custNum });
+      grouped.set(groupKey, {
+        rows: [{ row, matchedRule: scopeCheck.matchedRule }],
+        customer,
+        customerNumber: custNum,
+      });
     }
   }
 
   const groups: MonthlyRenewalGroup[] = [];
 
   for (const [groupKey, entry] of grouped.entries()) {
-    const first = entry.rows[0]!;
+    const first = entry.rows[0]!.row;
     const billing =
       entry.customer?.billing && typeof entry.customer.billing === "object"
         ? (entry.customer.billing as Record<string, any>)
@@ -509,16 +590,25 @@ export async function buildMonthlyRenewalGroups(
     const customerEmail =
       String(billing["email"] || first.customer_email || entry.customer?.email || "").trim() || null;
 
-    const items: GroupedRenewalItem[] = entry.rows.map((r) => {
+    const items: GroupedRenewalItem[] = entry.rows.map(({ row: r, matchedRule }) => {
       const rawAmount = Math.max(0, Number(r.amount ?? 0));
       const unitPriceNet = config.prices_include_iva ? round2(rawAmount / 1.16) : round2(rawAmount);
       const ivaAmount = config.prices_include_iva
         ? round2(rawAmount - unitPriceNet)
         : round2(unitPriceNet * 0.16);
       const lineTotal = round2(unitPriceNet + ivaAmount);
+      const serviceType = normalizeRenewalServiceType(r.renewal_kind);
+      const serviceTypeLabel = formatRenewalServiceTypeLabel(serviceType);
 
       const label = String(r.variant_name || "Renovación de servicio GPS").trim();
-      const unitTag = [r.unit_name ? `Unidad: ${r.unit_name}` : "", r.imei ? `IMEI: ${r.imei}` : ""]
+      const accountTag = matchedRule?.platform_account_id
+        ? `Cuenta ID: ${matchedRule.platform_account_id}`
+        : "";
+      const unitTag = [
+        accountTag,
+        r.unit_name ? `Unidad: ${r.unit_name}` : "",
+        r.imei ? `IMEI: ${r.imei}` : "",
+      ]
         .filter(Boolean)
         .join(" · ");
       const description = unitTag
@@ -530,6 +620,10 @@ export async function buildMonthlyRenewalGroups(
         label,
         description: description.slice(0, 240),
         platform: String(r.platform || "ORB-LITE"),
+        serviceType,
+        serviceTypeLabel,
+        platformAccountId: matchedRule?.platform_account_id || null,
+        platformAccountName: matchedRule?.platform_account_name || null,
         unitName: r.unit_name ? String(r.unit_name) : null,
         imei: r.imei ? String(r.imei) : null,
         period: normalizeBillingPeriod(r.renewal_period, "annual"),

@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner";
 import { USOS_CFDI } from "@/components/billing-form";
 import { CrmRenewalBackfillCard } from "@/components/crm-renewal-backfill-card";
+import { CrmRenewalScopeSection } from "@/components/crm-renewal-scope-section";
 import { mxn } from "@/components/solicitud-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,11 +36,17 @@ import {
   normalizeBillingPeriod,
   type BillingPeriod,
 } from "@/lib/billing-period";
+import { crmConfirmRenewalPayment } from "@/lib/crm.functions";
 import {
   renewalInvoicingGetOverview,
   renewalInvoicingRunNow,
   renewalInvoicingSaveConfig,
 } from "@/lib/renewal-invoicing.functions";
+import {
+  formatRenewalServiceTypeLabel,
+  normalizeScopeRules,
+  type RenewalScopeRule,
+} from "@/lib/renewal-scope";
 import type {
   MonthlyRenewalGroup,
   RenewalBillingConfig,
@@ -92,6 +99,7 @@ export function CrmRenewalSchedulerPanel() {
   const fnOverview = useServerFn(renewalInvoicingGetOverview);
   const fnSave = useServerFn(renewalInvoicingSaveConfig);
   const fnRun = useServerFn(renewalInvoicingRunNow);
+  const fnConfirmPaid = useServerFn(crmConfirmRenewalPayment);
 
   const [targetMonth, setTargetMonth] = React.useState<string>(() => nextMonthDefault());
   const [billingCycle, setBillingCycle] = React.useState<BillingPeriod>("monthly");
@@ -132,6 +140,7 @@ export function CrmRenewalSchedulerPanel() {
     default_uso_cfdi: "G03",
     default_clave_prod_serv: "83111603",
     default_clave_unidad: "E48",
+    scope_rules: [] as RenewalScopeRule[],
   });
 
   React.useEffect(() => {
@@ -152,6 +161,7 @@ export function CrmRenewalSchedulerPanel() {
       default_uso_cfdi: String(cfg.default_uso_cfdi || "G03"),
       default_clave_prod_serv: String(cfg.default_clave_prod_serv || "83111603"),
       default_clave_unidad: String(cfg.default_clave_unidad || "E48"),
+      scope_rules: normalizeScopeRules(cfg.scope_rules),
     });
     if (!cycleInitialized) {
       setBillingCycle(resolvedCycle);
@@ -162,18 +172,22 @@ export function CrmRenewalSchedulerPanel() {
   const saveMutation = useMutation({
     mutationFn: async () => {
       const accessToken = await getCrmAccessToken();
-      return fnSave({
+      return (await fnSave({
         data: {
           accessToken,
           ...form,
           days_before_renewal: Number(form.days_before_renewal),
           send_hour: Number(form.send_hour),
         },
-      });
+      })) as { config: RenewalBillingConfig; warning?: string };
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       setBillingCycle(form.billing_cycle);
-      toast.success("Programación de renovaciones guardada");
+      if (res?.warning) {
+        toast.warning(res.warning);
+      } else {
+        toast.success("Programación de renovaciones guardada");
+      }
       queryClient.invalidateQueries({ queryKey: ["renewal-invoicing-overview"] });
     },
     onError: (e: unknown) =>
@@ -214,6 +228,23 @@ export function CrmRenewalSchedulerPanel() {
     },
     onError: (e: unknown) =>
       toast.error(e instanceof Error ? e.message : "Error ejecutando facturación"),
+  });
+
+  const confirmPaidMutation = useMutation({
+    mutationFn: async (renewalIds: string[]) =>
+      fnConfirmPaid({
+        data: { renewalIds },
+      }),
+    onSuccess: (res) => {
+      const nextDate = res.results?.[0]?.nextRenewalDate ?? "";
+      toast.success(
+        `Pago confirmado en ${res.confirmedCount} equipo(s). ${res.scheduledCount} siguiente(s) cron order(s) creado(s)${nextDate ? ` para ${nextDate}` : ""}.`,
+      );
+      queryClient.invalidateQueries({ queryKey: ["renewal-invoicing-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["crm-renovaciones"] });
+    },
+    onError: (e: unknown) =>
+      toast.error(e instanceof Error ? e.message : "No se pudo confirmar el pago"),
   });
 
   const data = overviewQuery.data;
@@ -491,6 +522,12 @@ export function CrmRenewalSchedulerPanel() {
           </label>
         </div>
 
+        <CrmRenewalScopeSection
+          rules={form.scope_rules}
+          onChange={(next) => setForm((f) => ({ ...f, scope_rules: next }))}
+          getAccessToken={getCrmAccessToken}
+        />
+
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
           <p className="text-[11px] text-muted-foreground">
             Endpoint Cron:{" "}
@@ -674,7 +711,11 @@ export function CrmRenewalSchedulerPanel() {
                           {it.label}
                           {it.unitName ? ` · ${it.unitName}` : ""}
                           {it.imei ? ` · IMEI ${it.imei}` : ""}
-                          <span className="text-muted-foreground"> ({it.platform})</span>
+                          <span className="text-muted-foreground">
+                            {" "}
+                            ({it.platform} · {it.serviceTypeLabel || formatRenewalServiceTypeLabel(it.serviceType)}
+                            {it.platformAccountId ? ` · Cuenta ID ${it.platformAccountId}` : ""})
+                          </span>
                         </span>
                         <span className="font-medium text-foreground">{mxn(it.lineTotal)}</span>
                       </div>
@@ -720,28 +761,43 @@ export function CrmRenewalSchedulerPanel() {
                       ) : null}
                     </div>
 
-                    {!done && g.readyToStamp && !data?.migrationPending ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={runMutation.isPending}
-                        onClick={() =>
-                          setConfirmBatch({
-                            groupKeys: [g.groupKey],
-                            label: `Facturar y enviar a ${g.customerName} (${g.unitsCount} equipo(s))`,
-                            invoicesCount: 1,
-                            unitsCount: g.unitsCount,
-                            totalAmount: g.total,
-                          })
-                        }
-                        className="gap-1.5"
-                      >
-                        <Mail className="h-3.5 w-3.5" />
-                        {g.existingRun?.facty_invoice_id
-                          ? "Reenviar correo"
-                          : "Timbrar y enviar"}
-                      </Button>
-                    ) : null}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {g.renewalIds.length > 0 ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={confirmPaidMutation.isPending}
+                          onClick={() => confirmPaidMutation.mutate(g.renewalIds)}
+                          className="gap-1.5"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                          Confirmar pago → siguiente ciclo
+                        </Button>
+                      ) : null}
+
+                      {!done && g.readyToStamp && !data?.migrationPending ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={runMutation.isPending}
+                          onClick={() =>
+                            setConfirmBatch({
+                              groupKeys: [g.groupKey],
+                              label: `Facturar y enviar a ${g.customerName} (${g.unitsCount} equipo(s))`,
+                              invoicesCount: 1,
+                              unitsCount: g.unitsCount,
+                              totalAmount: g.total,
+                            })
+                          }
+                          className="gap-1.5"
+                        >
+                          <Mail className="h-3.5 w-3.5" />
+                          {g.existingRun?.facty_invoice_id
+                            ? "Reenviar correo"
+                            : "Timbrar y enviar"}
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                 </article>
               );
