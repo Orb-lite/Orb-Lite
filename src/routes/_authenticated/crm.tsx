@@ -7,6 +7,7 @@ import {
   crmDeleteCustomer,
   crmListCustomers,
   crmListSolicitudes,
+  crmSendWelcomeEmail,
   crmUpdateSolicitud,
 } from "@/lib/crm.functions";
 import { supabase } from "@/integrations/supabase/client";
@@ -59,6 +60,7 @@ function CrmPage() {
   const queryClient = useQueryClient();
   const list = useServerFn(crmListSolicitudes);
   const update = useServerFn(crmUpdateSolicitud);
+  const sendWelcome = useServerFn(crmSendWelcomeEmail);
   const [filter, setFilter] = React.useState<Filter>("pendiente");
   const [page, setPage] = React.useState(1);
   const [selectedRow, setSelectedRow] = React.useState<any>(null);
@@ -107,6 +109,15 @@ function CrmPage() {
       queryClient.invalidateQueries({ queryKey: ["crm-solicitudes"] });
     },
     onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Error al actualizar"),
+  });
+
+  const welcomeMutation = useMutation({
+    mutationFn: (solicitudId: string) => sendWelcome({ data: { solicitudId } }),
+    onSuccess: (res) => {
+      toast.success(`Correo de bienvenida enviado a ${res.to}`);
+    },
+    onError: (e: unknown) =>
+      toast.error(e instanceof Error ? e.message : "No se pudo enviar el correo"),
   });
 
   const rows: any[] = (query.data?.rows as any[]) ?? [];
@@ -302,6 +313,16 @@ function CrmPage() {
                         }
                       : undefined
                   }
+                  onSendWelcome={
+                    selectedRow &&
+                    (selectedRow.email ||
+                      (selectedRow.billing &&
+                        typeof selectedRow.billing === "object" &&
+                        selectedRow.billing.email))
+                      ? () => welcomeMutation.mutate(String(selectedRow.id))
+                      : undefined
+                  }
+                  sendingWelcome={welcomeMutation.isPending}
                 />
                 {visible.length > PAGE_SIZE && (
                   <nav className="flex flex-wrap items-center justify-between gap-3 pt-2">

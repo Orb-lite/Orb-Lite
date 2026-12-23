@@ -11,6 +11,7 @@ import { template as reporteVisitasTemplate } from "./reporte-visitas";
 import { template as alertaEventoTemplate } from "./alerta-evento";
 import { template as reporteProgramadoTemplate } from "./reporte-programado";
 import { template as facturaRenovacionTemplate } from "./factura-renovacion";
+import { template as bienvenidaClienteTemplate } from "./bienvenida-cliente";
 
 export interface TemplateEntry {
   component: ComponentType<any>;
@@ -38,4 +39,5 @@ export const TEMPLATES: Record<string, TemplateEntry> = {
   "alerta-evento": alertaEventoTemplate,
   "reporte-programado": reporteProgramadoTemplate,
   "factura-renovacion": facturaRenovacionTemplate,
+  "bienvenida-cliente": bienvenidaClienteTemplate,
 };

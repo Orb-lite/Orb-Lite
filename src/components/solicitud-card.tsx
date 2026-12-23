@@ -146,11 +146,15 @@ export function SolicitudDetailDialog({
   open,
   onOpenChange,
   onInvoice,
+  onSendWelcome,
+  sendingWelcome,
 }: {
   row: any;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onInvoice?: (() => void) | undefined;
+  onSendWelcome?: (() => void) | undefined;
+  sendingWelcome?: boolean | undefined;
 }) {
   if (!row) return null;
 
@@ -231,7 +235,12 @@ export function SolicitudDetailDialog({
           ) : null}
         </div>
 
-        <DialogFooter className="gap-2">
+        <DialogFooter className="gap-2 flex-wrap">
+          {onSendWelcome ? (
+            <Button variant="outline" disabled={sendingWelcome} onClick={onSendWelcome}>
+              {sendingWelcome ? "Enviando…" : "Enviar correo de bienvenida"}
+            </Button>
+          ) : null}
           {onInvoice ? (
             <Button
               variant="outline"

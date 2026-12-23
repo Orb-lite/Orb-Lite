@@ -122,10 +122,142 @@ export const crmUpdateSolicitud = createServerFn({ method: "POST" })
         } catch (syncErr) {
           console.error("No se pudo sincronizar el cron order al confirmar pago de venta", syncErr);
         }
+
+        // Enviar correo de bienvenida, recordatorios periódicos y solicitud de reportes
+        const recipientEmail =
+          (updatedRow.billing && typeof updatedRow.billing === "object"
+            ? String((updatedRow.billing as Record<string, unknown>)["email"] ?? "").trim()
+            : "") || String(updatedRow.email ?? "").trim();
+        if (recipientEmail && cronSync && (cronSync.created > 0 || cronSync.updated > 0)) {
+          try {
+            await dispatchWelcomeEmailForOrder(updatedRow, recipientEmail);
+          } catch (mailErr) {
+            console.error("No se pudo enviar el correo de bienvenida al cliente", mailErr);
+          }
+        }
       }
     }
 
     return { ok: true as const, cronSync };
+  });
+
+async function dispatchWelcomeEmailForOrder(
+  order: Record<string, any>,
+  recipientEmail: string,
+) {
+  const { computeInitialRenewalDateFromSale } = await import("@/lib/billing-period");
+  const { inferRenewalPlan } = await import("@/lib/renewal-backfill");
+  const { sendTemplateEmail } = await import("@/lib/email-templates/send-email");
+
+  const items = Array.isArray(order["items"]) ? (order["items"] as Array<Record<string, any>>) : [];
+  const units: Array<{ name: string; imei?: string | null }> = [];
+  let primaryPeriod: "monthly" | "quarterly" | "semiannual" | "annual" = "annual";
+  let foundPeriod = false;
+
+  for (const it of items) {
+    const plan = inferRenewalPlan(it);
+    if (plan && !foundPeriod) {
+      primaryPeriod = plan.renewalPeriod;
+      foundPeriod = true;
+    }
+    const ren =
+      it["renewal"] && typeof it["renewal"] === "object"
+        ? (it["renewal"] as Record<string, unknown>)
+        : {};
+    const unitName = String(ren["unitName"] ?? it["unitName"] ?? "").trim();
+    const imei = String(ren["imei"] ?? "").trim() || null;
+    if (unitName || imei) {
+      units.push({ name: unitName || "Equipo GPS", imei });
+    }
+  }
+
+  const frequencyPhrase =
+    primaryPeriod === "monthly"
+      ? "cada mes"
+      : primaryPeriod === "quarterly"
+        ? "cada 3 meses"
+        : primaryPeriod === "semiannual"
+          ? "cada 6 meses"
+          : "cada año";
+
+  const saleIso = String(order["created_at"] ?? new Date().toISOString());
+  const nextIso = computeInitialRenewalDateFromSale(saleIso, primaryPeriod);
+  const nextRenewalDate = new Date(`${nextIso}T12:00:00Z`).toLocaleDateString("es-MX", {
+    timeZone: "America/Mexico_City",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+
+  const billing =
+    order["billing"] && typeof order["billing"] === "object"
+      ? (order["billing"] as Record<string, unknown>)
+      : {};
+  const customerName = String(billing["legalName"] || order["full_name"] || "").trim();
+  const orderId = String(order["order_id"] ?? order["id"] ?? "").trim();
+
+  return await sendTemplateEmail("bienvenida-cliente", recipientEmail, {
+    idempotencyKey: `bienvenida-${orderId || recipientEmail}`,
+    replyTo: "ventas@orb-lite.com",
+    templateData: {
+      orderId,
+      customerName,
+      customerNumber:
+        order["customer_number"] !== null && order["customer_number"] !== undefined
+          ? Number(order["customer_number"])
+          : null,
+      periodLabel:
+        primaryPeriod === "monthly"
+          ? "mensual"
+          : primaryPeriod === "quarterly"
+            ? "trimestral"
+            : primaryPeriod === "semiannual"
+              ? "semestral"
+              : "anual",
+      frequencyPhrase,
+      nextRenewalDate,
+      units,
+    },
+  });
+}
+
+export const crmSendWelcomeEmail = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: unknown) =>
+    z
+      .object({
+        solicitudId: z.string().uuid(),
+        recipientEmail: z.string().trim().email().optional(),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data, context }) => {
+    assertCrmUser(context.claims);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+    const { data: order, error } = await supabaseAdmin
+      .from("solicitudes")
+      .select("id, order_id, customer_number, full_name, email, phone, items, billing, created_at")
+      .eq("id", data.solicitudId)
+      .maybeSingle();
+
+    if (error) throw new Error(error.message);
+    if (!order) throw new Error("No se encontró el pedido.");
+
+    const billingEmail =
+      order.billing && typeof order.billing === "object"
+        ? String((order.billing as Record<string, unknown>)["email"] ?? "").trim()
+        : "";
+    const targetEmail = (data.recipientEmail || billingEmail || String(order.email ?? "")).trim();
+    if (!targetEmail) {
+      throw new Error("Este pedido no tiene correo electrónico registrado.");
+    }
+
+    const res = await dispatchWelcomeEmailForOrder(order as Record<string, any>, targetEmail);
+    if (!res.sent) {
+      throw new Error(res.reason || "No se pudo enviar el correo de bienvenida.");
+    }
+    return { ok: true as const, to: targetEmail, provider: res.provider };
   });
 
 export const crmListCustomers = createServerFn({ method: "POST" })
