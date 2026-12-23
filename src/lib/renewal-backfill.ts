@@ -1,4 +1,5 @@
 import { findVariant, renewalMeta } from "@/data/catalog";
+import { BILLING_PERIOD_MONTHS, type BillingPeriod } from "@/lib/billing-period";
 
 export interface DerivedRenewalDraft {
   dedupeKey: string;
@@ -13,7 +14,7 @@ export interface DerivedRenewalDraft {
   variantName: string;
   platform: "ORB-LITE" | "ORB-FULL";
   renewalKind: "platform" | "sim" | "both";
-  renewalPeriod: "monthly" | "annual";
+  renewalPeriod: BillingPeriod;
   unitName: string | null;
   imei: string | null;
   iccid: string | null;
@@ -34,32 +35,25 @@ export function normalizeText(raw: unknown): string {
 
 export function computeRenewalDateFromSale(
   saleIso: string,
-  period: "monthly" | "annual",
+  period: BillingPeriod,
   advanceToUpcoming: boolean,
   now: Date = new Date(),
 ): string {
   const parsed = new Date(saleIso);
   const safeDate = Number.isNaN(parsed.getTime()) ? now : parsed;
-  let year = safeDate.getUTCFullYear();
-  let month = safeDate.getUTCMonth(); // 0..11
+  const stepMonths = BILLING_PERIOD_MONTHS[period] ?? 12;
+  const year = safeDate.getUTCFullYear();
+  const month = safeDate.getUTCMonth(); // 0..11
 
-  if (period === "monthly") {
-    month += 1;
-  } else {
-    year += 1;
-  }
-
-  let candidate = new Date(Date.UTC(year, month, 1));
+  let candidate = new Date(Date.UTC(year, month + stepMonths, 1));
 
   if (advanceToUpcoming) {
     const minUpcoming = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
     let guard = 0;
     while (candidate < minUpcoming && guard < 120) {
-      if (period === "monthly") {
-        candidate = new Date(Date.UTC(candidate.getUTCFullYear(), candidate.getUTCMonth() + 1, 1));
-      } else {
-        candidate = new Date(Date.UTC(candidate.getUTCFullYear() + 1, candidate.getUTCMonth(), 1));
-      }
+      candidate = new Date(
+        Date.UTC(candidate.getUTCFullYear(), candidate.getUTCMonth() + stepMonths, 1),
+      );
       guard += 1;
     }
   }
@@ -72,7 +66,7 @@ interface InferredPlan {
   variantName: string;
   platform: "ORB-LITE" | "ORB-FULL";
   renewalKind: "platform" | "sim" | "both";
-  renewalPeriod: "monthly" | "annual";
+  renewalPeriod: BillingPeriod;
   amount: number;
   sourceLabel: string;
 }
@@ -140,18 +134,26 @@ function inferRenewalPlan(item: Record<string, any>): InferredPlan | null {
   if (isHardwareOnly) return null;
 
   const looksLikeRenewalOrService =
-    /renova|licencia|plataforma|wialon|orb.?full|orb.?lite|monitoreo|mensual|anual|sim|chip|datos|gps/.test(
+    /renova|licencia|plataforma|wialon|orb.?full|orb.?lite|monitoreo|mensual|trimestral|semestral|anual|sim|chip|datos|gps/.test(
       combined,
     );
   if (!looksLikeRenewalOrService) return null;
 
-  const isMonthly = /mensual|mes\b|monthly/.test(combined);
+  const isSemiannual = /semestral|semiannual|6\s*mes/.test(combined);
+  const isQuarterly = /trimestral|quarterly|3\s*mes/.test(combined);
+  const isMonthly = /mensual|mes\b|monthly/.test(combined) && !isSemiannual && !isQuarterly;
   const isFull = /orb.?full|wialon full|\bfull\b/.test(combined);
   const hasSim = /sim|chip|datos|m2m/.test(combined);
   const hasPlatform = /plataforma|licencia|wialon|monitoreo|orb|completa|servicio/.test(combined);
 
   const platform: "ORB-LITE" | "ORB-FULL" = isFull ? "ORB-FULL" : "ORB-LITE";
-  const period: "monthly" | "annual" = isMonthly ? "monthly" : "annual";
+  const period: BillingPeriod = isSemiannual
+    ? "semiannual"
+    : isQuarterly
+      ? "quarterly"
+      : isMonthly
+        ? "monthly"
+        : "annual";
   const kind: "platform" | "sim" | "both" =
     hasSim && hasPlatform ? "both" : hasSim ? "sim" : "platform";
 

@@ -633,7 +633,7 @@ const renovacionSchema = z.object({
   variantName: z.string().trim().min(1).max(150),
   platform: z.enum(["ORB-LITE", "ORB-FULL"]).nullish(),
   renewalKind: z.enum(["platform", "sim", "both"]).default("platform"),
-  renewalPeriod: z.enum(["monthly", "annual"]).default("annual"),
+  renewalPeriod: z.enum(["monthly", "quarterly", "semiannual", "annual"]).default("annual"),
   unitName: z.string().trim().max(120).nullish(),
   imei: z.string().trim().max(40).nullish(),
   iccid: z.string().trim().max(40).nullish(),

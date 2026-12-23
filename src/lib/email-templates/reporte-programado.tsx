@@ -29,7 +29,7 @@ interface ReportSampleRow {
 }
 
 interface PeriodSummaryCard {
-  key: "daily" | "weekly" | "monthly";
+  key: "daily" | "weekly" | "monthly" | "quarterly" | "semiannual" | "annual";
   label: string;
   periodLabel: string;
   totalMessages: number;

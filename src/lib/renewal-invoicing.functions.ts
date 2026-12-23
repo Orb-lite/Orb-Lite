@@ -8,12 +8,15 @@ const monthSchema = z
   .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Usa el formato YYYY-MM.")
   .optional();
 
+const billingCycleSchema = z.enum(["monthly", "quarterly", "semiannual", "annual"]);
+
 export const renewalInvoicingGetOverview = createServerFn({ method: "POST" })
   .validator((data: unknown) =>
     z
       .object({
         accessToken: tokenField,
         targetMonth: monthSchema,
+        billingCycle: billingCycleSchema.optional(),
       })
       .parse(data),
   )
@@ -30,7 +33,12 @@ export const renewalInvoicingGetOverview = createServerFn({ method: "POST" })
 
     const { config, migrationPending } = await getRenewalBillingConfig();
     const targetMonth = data.targetMonth ?? computeTargetMonth(config.days_before_renewal);
-    const { groups } = await buildMonthlyRenewalGroups(targetMonth, config);
+    const effectiveCycle = data.billingCycle ?? config.billing_cycle ?? "monthly";
+    const { groups, bounds } = await buildMonthlyRenewalGroups(
+      targetMonth,
+      config,
+      effectiveCycle,
+    );
     const { runs } = await listRenewalInvoiceRuns();
 
     const envStatus = {
@@ -44,6 +52,12 @@ export const renewalInvoicingGetOverview = createServerFn({ method: "POST" })
     return {
       config,
       targetMonth,
+      billingCycle: effectiveCycle,
+      periodKey: bounds.periodKey,
+      periodLabel: bounds.label,
+      periodStart: bounds.start,
+      periodEnd: bounds.end,
+      periodMonths: bounds.months,
       groups,
       recentRuns: runs.slice(0, 30),
       migrationPending,
@@ -60,6 +74,7 @@ export const renewalInvoicingSaveConfig = createServerFn({ method: "POST" })
         auto_stamp_enabled: z.boolean(),
         send_email_enabled: z.boolean(),
         copy_internal_email: z.boolean(),
+        billing_cycle: billingCycleSchema.default("monthly"),
         days_before_renewal: z.number().int().min(0).max(28),
         send_hour: z.number().int().min(0).max(23),
         prices_include_iva: z.boolean(),
@@ -95,6 +110,7 @@ export const renewalInvoicingRunNow = createServerFn({ method: "POST" })
       .object({
         accessToken: tokenField,
         targetMonth: z.string().trim().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+        billingCycle: billingCycleSchema.optional(),
         dryRun: z.boolean().default(true),
         groupKeys: z.array(z.string().trim().min(3).max(160)).max(200).optional(),
       })
@@ -107,6 +123,7 @@ export const renewalInvoicingRunNow = createServerFn({ method: "POST" })
     const { runRenewalInvoicingBatch } = await import("@/lib/renewal-invoicing.server");
     return runRenewalInvoicingBatch({
       targetMonth: data.targetMonth,
+      ...(data.billingCycle ? { billingCycle: data.billingCycle } : {}),
       dryRun: data.dryRun,
       ...(data.groupKeys ? { groupKeys: data.groupKeys } : {}),
       triggerSource: "manual",
@@ -123,7 +140,7 @@ const backfillEntrySchema = z.object({
   variantName: z.string().trim().min(1).max(200),
   platform: z.enum(["ORB-LITE", "ORB-FULL"]),
   renewalKind: z.enum(["platform", "sim", "both"]),
-  renewalPeriod: z.enum(["monthly", "annual"]),
+  renewalPeriod: billingCycleSchema,
   unitName: z.string().trim().max(200).nullable(),
   imei: z.string().trim().max(40).nullable(),
   iccid: z.string().trim().max(40).nullable(),

@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { verifyCronSecret } from "@/lib/cron-auth.server";
 import { sendTemplateEmail } from "@/lib/email-templates/send-email";
 import type { ReportPeriodKey } from "@/lib/report-pdf.server";
 import {
@@ -23,6 +24,15 @@ function resolvePeriodFromSchedule(
   freq: ScheduleFrequency,
   lookbackHours: number,
 ): ReportPeriodKey {
+  if (freq === "annual" || lookbackHours >= 8000) {
+    return "annual";
+  }
+  if (freq === "semiannual" || lookbackHours >= 4000) {
+    return "semiannual";
+  }
+  if (freq === "quarterly" || lookbackHours >= 2000) {
+    return "quarterly";
+  }
   if (freq === "monthly" || freq === "monthly_last_friday" || lookbackHours >= 600) {
     return "monthly";
   }
@@ -40,17 +50,36 @@ function formatFrequencyLabel(freq: ScheduleFrequency): string {
       return "Mensual (Último viernes)";
     case "monthly":
       return "Mensual";
+    case "quarterly":
+      return "Trimestral";
+    case "semiannual":
+      return "Semestral";
+    case "annual":
+      return "Anual";
     default:
       return "Diario";
   }
 }
 
+function formatPeriodWindowLabel(periodKey: ReportPeriodKey): string {
+  switch (periodKey) {
+    case "annual":
+      return "Últimos 365 días (Año)";
+    case "semiannual":
+      return "Últimos 180 días (Semestre)";
+    case "quarterly":
+      return "Últimos 90 días (Trimestre)";
+    case "monthly":
+      return "Últimos 30 días (Mes)";
+    case "weekly":
+      return "Últimos 7 días (Semana)";
+    default:
+      return "Últimas 24 horas (Día)";
+  }
+}
+
 async function handle(request: Request) {
-  const secret = process.env["CRON_RESUMEN_SECRET"] ?? process.env["CRON_SECRET"];
-  const provided =
-    request.headers.get("x-cron-secret") ??
-    (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
-  if (!secret || !provided || provided !== secret) {
+  if (!verifyCronSecret(request)) {
     return new Response("Unauthorized", { status: 401 });
   }
 
@@ -116,12 +145,7 @@ async function handle(request: Request) {
           resourceId: row.template_resource_id,
           templateId: row.template_id,
         });
-        const periodLabel =
-          periodKey === "monthly"
-            ? "Últimos 30 días (Mes)"
-            : periodKey === "weekly"
-              ? "Últimos 7 días (Semana)"
-              : "Últimas 24 horas (Día)";
+        const periodLabel = formatPeriodWindowLabel(periodKey);
         attachments = bundle.attachments;
         templateData = {
           unitName: `Unidades asignadas (${row.wialon_username})`,

@@ -1,7 +1,13 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 
-export type ReportPeriodKey = "daily" | "weekly" | "monthly";
+export type ReportPeriodKey =
+  | "daily"
+  | "weekly"
+  | "monthly"
+  | "quarterly"
+  | "semiannual"
+  | "annual";
 
 export interface PdfReportRow {
   timeLabel: string;
@@ -37,6 +43,9 @@ const PERIOD_BADGE: Record<ReportPeriodKey, string> = {
   daily: "REPORTE DIARIO",
   weekly: "REPORTE SEMANAL",
   monthly: "REPORTE MENSUAL",
+  quarterly: "REPORTE TRIMESTRAL",
+  semiannual: "REPORTE SEMESTRAL",
+  annual: "REPORTE ANUAL",
 };
 
 export function generateUnitReportPdfBytes(params: BuildUnitReportPdfParams): Uint8Array {

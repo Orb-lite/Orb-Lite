@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { z } from "zod";
 import { renewalMeta } from "@/data/catalog";
+import { formatBillingPeriodLabel } from "@/lib/billing-period";
 import type { RenewalInfo } from "@/stores/cartStore";
 
 const baseSchema = {
@@ -90,7 +91,7 @@ export function RenewalForm({
       {meta && (
         <p className="text-[11px] text-muted-foreground">
           Plataforma {meta.platform} ·{" "}
-          {meta.period === "monthly" ? "Renovación mensual" : "Renovación anual"}
+          Renovación {formatBillingPeriodLabel(meta.period).toLowerCase()}
         </p>
       )}
       {fields.map((name) => (

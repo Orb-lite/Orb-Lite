@@ -1,5 +1,6 @@
-import { timingSafeEqual } from "node:crypto";
 import { createFileRoute } from "@tanstack/react-router";
+import { isBillingPeriod, normalizeBillingPeriod, type BillingPeriod } from "@/lib/billing-period";
+import { verifyCronSecret } from "@/lib/cron-auth.server";
 import {
   computeTargetMonth,
   getMexicoNowParts,
@@ -7,21 +8,8 @@ import {
   runRenewalInvoicingBatch,
 } from "@/lib/renewal-invoicing.server";
 
-function safeSecretEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
-  if (bufA.length !== bufB.length) return false;
-  return timingSafeEqual(bufA, bufB);
-}
-
 async function handle(request: Request) {
-  const secret = (process.env["CRON_RESUMEN_SECRET"] ?? process.env["CRON_SECRET"] ?? "").trim();
-  const rawAuth = request.headers.get("authorization") ?? "";
-  const provided = (
-    request.headers.get("x-cron-secret") ?? rawAuth.replace(/^Bearer\s+/i, "")
-  ).trim();
-
-  if (!secret || !provided || !safeSecretEqual(provided, secret)) {
+  if (!verifyCronSecret(request)) {
     return new Response("Unauthorized", { status: 401 });
   }
 
@@ -34,6 +22,7 @@ async function handle(request: Request) {
         reason: "Migración SQL renewal_auto_invoicing pendiente en Supabase.",
       });
     }
+
     if (!config.enabled) {
       return Response.json({
         ok: true,
@@ -44,6 +33,7 @@ async function handle(request: Request) {
 
     const url = new URL(request.url);
     const forceHour = url.searchParams.get("force") === "1";
+    const forceDryRun = url.searchParams.get("dryRun") === "1";
     const nowMx = getMexicoNowParts();
 
     if (!forceHour && nowMx.hour !== config.send_hour) {
@@ -54,16 +44,43 @@ async function handle(request: Request) {
       });
     }
 
+    const requestedCycleRaw = (
+      url.searchParams.get("cycle") ??
+      url.searchParams.get("period") ??
+      ""
+    ).trim();
+    let billingCycle: BillingPeriod = config.billing_cycle ?? "monthly";
+    if (requestedCycleRaw) {
+      const normalized = normalizeBillingPeriod(requestedCycleRaw, billingCycle);
+      if (
+        isBillingPeriod(normalized) &&
+        /^(monthly|quarterly|semiannual|annual|mensual|trimestral|semestral|anual|mes|trimestre|semestre|ano|año|1m|3m|6m|12m)$/i.test(
+          requestedCycleRaw,
+        )
+      ) {
+        billingCycle = normalized;
+      } else {
+        return Response.json(
+          {
+            ok: false,
+            error: "Parámetro cycle inválido. Usa: monthly, quarterly, semiannual o annual.",
+          },
+          { status: 400 },
+        );
+      }
+    }
+
     const requestedMonth = url.searchParams.get("month")?.trim();
     const targetMonth =
       requestedMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth)
         ? requestedMonth
         : computeTargetMonth(config.days_before_renewal);
 
-    // Respeta auto_stamp_enabled: si está apagado, solo simula sin consumir timbres ni enviar correos.
-    const dryRun = !config.auto_stamp_enabled;
+    // Respeta auto_stamp_enabled y ?dryRun=1: si cualquiera aplica, solo simula sin consumir timbres ni enviar correos.
+    const dryRun = forceDryRun || !config.auto_stamp_enabled;
     const summary = await runRenewalInvoicingBatch({
       targetMonth,
+      billingCycle,
       dryRun,
       configOverride: config,
       triggerSource: "cron",

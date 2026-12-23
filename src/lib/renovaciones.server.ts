@@ -5,16 +5,16 @@
  * envíe los avisos 10, 5, 3 y 1 día antes, y las alertas de adeudo.
  */
 import { renewalMeta } from "@/data/catalog";
+import {
+  getNextRenewalDateForPeriod,
+  type BillingPeriod,
+} from "@/lib/billing-period";
 
-export type RenewalPeriodo = "monthly" | "annual";
+export type RenewalPeriodo = BillingPeriod;
 
-/** Próxima fecha de renovación: día 1 del mes siguiente al periodo pagado. */
+/** Próxima fecha de renovación: día 1 tras sumar 1, 3, 6 o 12 meses. */
 export function nextRenewalDate(period: RenewalPeriodo, from: Date = new Date()): string {
-  const y = from.getUTCFullYear();
-  const m = from.getUTCMonth();
-  const next =
-    period === "monthly" ? new Date(Date.UTC(y, m + 1, 1)) : new Date(Date.UTC(y + 1, m, 1));
-  return next.toISOString().slice(0, 10);
+  return getNextRenewalDateForPeriod(period, from);
 }
 
 export interface RenewalSaleLine {

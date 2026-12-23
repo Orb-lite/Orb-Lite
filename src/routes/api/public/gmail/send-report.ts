@@ -24,8 +24,10 @@ const bodySchema = z.object({
   useFirstUnit: z.boolean().optional(),
   resourceId: z.number().int().positive().nullish(),
   templateId: z.number().int().positive().nullish(),
-  lookbackHours: z.number().int().min(1).max(720).default(24),
-  periods: z.array(z.enum(["daily", "weekly", "monthly"])).optional(),
+  lookbackHours: z.number().int().min(1).max(8760).default(24),
+  periods: z
+    .array(z.enum(["daily", "weekly", "monthly", "quarterly", "semiannual", "annual"]))
+    .optional(),
   frequencyLabel: z.string().default("Programado"),
   recipients: z.array(z.string().trim().email()).min(1).max(20),
   includeSensors: z.boolean().default(true),
@@ -36,7 +38,10 @@ const bodySchema = z.object({
 function inferDefaultPeriods(lookbackHours: number): ReportPeriodKey[] {
   if (lookbackHours <= 24) return ["daily"];
   if (lookbackHours <= 168) return ["weekly"];
-  return ["monthly"];
+  if (lookbackHours <= 744) return ["monthly"];
+  if (lookbackHours <= 2200) return ["quarterly"];
+  if (lookbackHours <= 4500) return ["semiannual"];
+  return ["annual"];
 }
 
 async function handle(request: Request) {
@@ -120,11 +125,17 @@ async function handle(request: Request) {
     const periodText =
       periods.length > 1
         ? "Día, Semana y Mes"
-        : periods[0] === "monthly"
-          ? "Últimos 30 días (Mes)"
-          : periods[0] === "weekly"
-            ? "Últimos 7 días (Semana)"
-            : "Últimas 24 horas (Día)";
+        : periods[0] === "annual"
+          ? "Últimos 365 días (Año)"
+          : periods[0] === "semiannual"
+            ? "Últimos 180 días (Semestre)"
+            : periods[0] === "quarterly"
+              ? "Últimos 90 días (Trimestre)"
+              : periods[0] === "monthly"
+                ? "Últimos 30 días (Mes)"
+                : periods[0] === "weekly"
+                  ? "Últimos 7 días (Semana)"
+                  : "Últimas 24 horas (Día)";
 
     reportLabel = `Unidades de ${userLabel} (${bundle.assignedUnits.length})`;
     totalMessagesCount = bundle.totalMessages;

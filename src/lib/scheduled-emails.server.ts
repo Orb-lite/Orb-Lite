@@ -1,7 +1,15 @@
+import { normalizeBillingPeriod } from "@/lib/billing-period";
 import { generateUnitReportPdfBytes, type ReportPeriodKey } from "@/lib/report-pdf.server";
 import { wialonCall, type WialonHost } from "@/lib/wialon.server";
 
-export type ScheduleFrequency = "daily" | "weekly" | "monthly" | "monthly_last_friday";
+export type ScheduleFrequency =
+  | "daily"
+  | "weekly"
+  | "monthly"
+  | "monthly_last_friday"
+  | "quarterly"
+  | "semiannual"
+  | "annual";
 
 export interface ScheduleTiming {
   frequency: ScheduleFrequency;
@@ -90,9 +98,17 @@ export function computeNextRunAt(timing: ScheduleTiming, from: Date = new Date()
   }
 
   const targetDom = Math.max(1, Math.min(28, timing.dayOfMonth ?? 1));
+  const stepMonths =
+    timing.frequency === "quarterly"
+      ? 3
+      : timing.frequency === "semiannual"
+        ? 6
+        : timing.frequency === "annual"
+          ? 12
+          : 1;
   candidate = makeUtcFromLocal(year, month, targetDom);
   if (candidate.getTime() <= from.getTime()) {
-    candidate = makeUtcFromLocal(year, month + 1, targetDom);
+    candidate = makeUtcFromLocal(year, month + stepMonths, targetDom);
   }
   return candidate.toISOString();
 }
@@ -220,7 +236,7 @@ export function evaluateRenewalNotice(
     customerNumber: (row["customer_number"] as number | null) ?? null,
     variantName,
     platform: (row["platform"] as string | null) ?? null,
-    period: String(row["renewal_period"] ?? "annual"),
+    period: normalizeBillingPeriod(row["renewal_period"], "annual"),
     renewalDate: renewalDateStr,
     amount: Number(row["amount"] ?? 0),
     unitName: (row["unit_name"] as string | null) ?? null,
@@ -487,12 +503,26 @@ const PERIOD_HOURS: Record<ReportPeriodKey, number> = {
   daily: 24,
   weekly: 168,
   monthly: 720,
+  quarterly: 2160,
+  semiannual: 4320,
+  annual: 8760,
 };
 
 const PERIOD_META: Record<ReportPeriodKey, { label: string; periodLabel: string; slug: string }> = {
   daily: { label: "Diario", periodLabel: "Últimas 24 horas (Día)", slug: "diario" },
   weekly: { label: "Semanal", periodLabel: "Últimos 7 días (Semana)", slug: "semanal" },
   monthly: { label: "Mensual", periodLabel: "Últimos 30 días (Mes)", slug: "mensual" },
+  quarterly: {
+    label: "Trimestral",
+    periodLabel: "Últimos 90 días (Trimestre)",
+    slug: "trimestral",
+  },
+  semiannual: {
+    label: "Semestral",
+    periodLabel: "Últimos 180 días (Semestre)",
+    slug: "semestral",
+  },
+  annual: { label: "Anual", periodLabel: "Últimos 365 días (Año)", slug: "anual" },
 };
 
 export interface PeriodSummaryItem {
@@ -535,7 +565,7 @@ export async function generateMultiPeriodUnitReport(params: {
     includeCsv: params.includeCsv,
     resourceId: params.resourceId,
     templateId: params.templateId,
-    maxMessages: maxHours >= 720 ? 4500 : 3000,
+    maxMessages: maxHours >= 720 ? 5000 : 3000,
   });
 
   const generatedAt = new Date().toLocaleString("es-MX", {

@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
+import { formatBillingPeriodLabel } from "@/lib/billing-period";
 import { normalizeText, type DerivedRenewalDraft } from "@/lib/renewal-backfill";
 import {
   renewalApplyBackfillFromSales,
@@ -304,7 +305,7 @@ export function CrmRenewalBackfillCard() {
                           <span className="font-medium text-foreground">{d.customerName}</span>
                           <Badge variant="outline">{d.platform}</Badge>
                           <Badge variant="secondary">
-                            {d.renewalPeriod === "monthly" ? "Mensual" : "Anual"}
+                            {formatBillingPeriodLabel(d.renewalPeriod)}
                           </Badge>
                           {d.alreadyExists ? (
                             <Badge variant="outline" className="border-emerald-500/40 text-emerald-600">

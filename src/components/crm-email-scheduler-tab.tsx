@@ -68,7 +68,14 @@ interface ScheduledReportRow {
   template_resource_id: number | null;
   template_id: number | null;
   template_name: string | null;
-  frequency: "daily" | "weekly" | "monthly" | "monthly_last_friday";
+  frequency:
+    | "daily"
+    | "weekly"
+    | "monthly"
+    | "monthly_last_friday"
+    | "quarterly"
+    | "semiannual"
+    | "annual";
   day_of_week: number | null;
   day_of_month: number | null;
   send_hour: number;
@@ -118,6 +125,9 @@ const FREQUENCY_LABEL: Record<ScheduledReportRow["frequency"], string> = {
   weekly: "Semanal (Viernes)",
   monthly_last_friday: "Mensual (Último viernes)",
   monthly: "Mensual (Día fijo)",
+  quarterly: "Trimestral (3 meses)",
+  semiannual: "Semestral (6 meses)",
+  annual: "Anual (12 meses)",
 };
 
 function parseEmailList(raw: string): string[] {
@@ -243,9 +253,7 @@ export function CrmEmailSchedulerTab() {
   // Schedule form state
   const [selectedUnitId, setSelectedUnitId] = React.useState<string>("");
   const [selectedTemplateKey, setSelectedTemplateKey] = React.useState<string>("none");
-  const [frequency, setFrequency] = React.useState<
-    "daily" | "weekly" | "monthly" | "monthly_last_friday"
-  >("daily");
+  const [frequency, setFrequency] = React.useState<ScheduledReportRow["frequency"]>("daily");
   const [dayOfWeek, setDayOfWeek] = React.useState("5"); // Viernes por defecto
   const [dayOfMonth, setDayOfMonth] = React.useState("1");
   const [sendTime, setSendTime] = React.useState("08:00");
@@ -261,12 +269,18 @@ export function CrmEmailSchedulerTab() {
     }
   }, [units, selectedUnitId]);
 
-  function handleFrequencyChange(nextFreq: "daily" | "weekly" | "monthly" | "monthly_last_friday") {
+  function handleFrequencyChange(nextFreq: ScheduledReportRow["frequency"]) {
     setFrequency(nextFreq);
     if (nextFreq === "daily") setLookbackHours("24");
     else if (nextFreq === "weekly") {
       setDayOfWeek("5");
       setLookbackHours("168");
+    } else if (nextFreq === "quarterly") {
+      setLookbackHours("2160");
+    } else if (nextFreq === "semiannual") {
+      setLookbackHours("4320");
+    } else if (nextFreq === "annual") {
+      setLookbackHours("8760");
     } else {
       setLookbackHours("720");
     }
@@ -375,7 +389,13 @@ export function CrmEmailSchedulerTab() {
           templateName: tplMatch?.name ?? null,
           frequency,
           dayOfWeek: frequency === "weekly" ? Number(dayOfWeek) : null,
-          dayOfMonth: frequency === "monthly" ? Number(dayOfMonth) : null,
+          dayOfMonth:
+            frequency === "monthly" ||
+            frequency === "quarterly" ||
+            frequency === "semiannual" ||
+            frequency === "annual"
+              ? Number(dayOfMonth)
+              : null,
           sendHour,
           sendMinute,
           lookbackHours: Number(lookbackHours) || 24,
@@ -1125,9 +1145,7 @@ export function CrmEmailSchedulerTab() {
               <Label className="text-xs">Frecuencia individual</Label>
               <Select
                 value={frequency}
-                onValueChange={(v) =>
-                  handleFrequencyChange(v as "daily" | "weekly" | "monthly" | "monthly_last_friday")
-                }
+                onValueChange={(v) => handleFrequencyChange(v as ScheduledReportRow["frequency"])}
               >
                 <SelectTrigger>
                   <SelectValue />
@@ -1139,6 +1157,9 @@ export function CrmEmailSchedulerTab() {
                     Mensual (Último viernes del mes · 30d)
                   </SelectItem>
                   <SelectItem value="monthly">Mensual (Día fijo · 30d)</SelectItem>
+                  <SelectItem value="quarterly">Trimestral (Cada 3 meses · 90d)</SelectItem>
+                  <SelectItem value="semiannual">Semestral (Cada 6 meses · 180d)</SelectItem>
+                  <SelectItem value="annual">Anual (Cada 12 meses · 365d)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1159,9 +1180,12 @@ export function CrmEmailSchedulerTab() {
                   </SelectContent>
                 </Select>
               </div>
-            ) : frequency === "monthly" ? (
+            ) : frequency === "monthly" ||
+              frequency === "quarterly" ||
+              frequency === "semiannual" ||
+              frequency === "annual" ? (
               <div className="space-y-1">
-                <Label className="text-xs">Día del mes (1–28)</Label>
+                <Label className="text-xs">Día de corte (1–28)</Label>
                 <Input
                   type="number"
                   min={1}
@@ -1181,6 +1205,9 @@ export function CrmEmailSchedulerTab() {
                     <SelectItem value="24">Día (Últimas 24 horas)</SelectItem>
                     <SelectItem value="168">Semana (Últimos 7 días)</SelectItem>
                     <SelectItem value="720">Mes (Últimos 30 días)</SelectItem>
+                    <SelectItem value="2160">Trimestre (Últimos 90 días)</SelectItem>
+                    <SelectItem value="4320">Semestre (Últimos 180 días)</SelectItem>
+                    <SelectItem value="8760">Año (Últimos 365 días)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1191,7 +1218,11 @@ export function CrmEmailSchedulerTab() {
               <Input type="time" value={sendTime} onChange={(e) => setSendTime(e.target.value)} />
             </div>
 
-            {frequency === "weekly" || frequency === "monthly" ? (
+            {frequency === "weekly" ||
+            frequency === "monthly" ||
+            frequency === "quarterly" ||
+            frequency === "semiannual" ||
+            frequency === "annual" ? (
               <div className="space-y-1">
                 <Label className="text-xs">Ventana del periodo</Label>
                 <Select value={lookbackHours} onValueChange={setLookbackHours}>
@@ -1202,6 +1233,9 @@ export function CrmEmailSchedulerTab() {
                     <SelectItem value="24">Día (Últimas 24 horas)</SelectItem>
                     <SelectItem value="168">Semana (Últimos 7 días)</SelectItem>
                     <SelectItem value="720">Mes (Últimos 30 días)</SelectItem>
+                    <SelectItem value="2160">Trimestre (Últimos 90 días)</SelectItem>
+                    <SelectItem value="4320">Semestre (Últimos 180 días)</SelectItem>
+                    <SelectItem value="8760">Año (Últimos 365 días)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

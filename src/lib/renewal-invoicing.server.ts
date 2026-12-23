@@ -1,3 +1,9 @@
+import {
+  getBillingCycleBounds,
+  normalizeBillingPeriod,
+  type BillingPeriod,
+} from "@/lib/billing-period";
+import { isMissingColumnError } from "@/lib/cron-auth.server";
 import { sendTemplateEmail } from "@/lib/email-templates/send-email";
 import {
   callFactyMcpTool,
@@ -16,6 +22,8 @@ export const DEFAULT_TIMEZONE = "America/Mexico_City";
 export interface RenewalLastRunSummary {
   source?: string | null;
   targetMonth?: string | null;
+  billingCycle?: BillingPeriod | null;
+  periodLabel?: string | null;
   stampedCount?: number;
   emailedCount?: number;
   skippedCount?: number;
@@ -53,6 +61,7 @@ export interface RenewalBillingConfig {
   auto_stamp_enabled: boolean;
   send_email_enabled: boolean;
   copy_internal_email: boolean;
+  billing_cycle: BillingPeriod;
   days_before_renewal: number;
   send_hour: number;
   timezone: string;
@@ -74,6 +83,7 @@ export const DEFAULT_RENEWAL_BILLING_CONFIG: RenewalBillingConfig = {
   auto_stamp_enabled: false,
   send_email_enabled: true,
   copy_internal_email: true,
+  billing_cycle: "monthly",
   days_before_renewal: 5,
   send_hour: 9,
   timezone: DEFAULT_TIMEZONE,
@@ -106,7 +116,10 @@ export interface GroupedRenewalItem {
 
 export interface MonthlyRenewalGroup {
   groupKey: string;
-  targetMonth: string;
+  targetMonth: string; // periodKey (ej. 2027-01, 2027-Q1, 2027-S1, 2027)
+  billingCycle: BillingPeriod;
+  periodLabel: string;
+  periodMonths: number;
   customerNumber: number | null;
   customerName: string;
   customerEmail: string | null;
@@ -210,20 +223,17 @@ export function computeTargetMonth(daysAhead: number, now: Date = new Date()): s
   return `${y}-${m}`;
 }
 
-export function getMonthDateBounds(targetMonth: string): { start: string; end: string } {
-  const match = targetMonth.match(/^(\d{4})-(\d{2})$/);
-  if (!match) {
-    throw new Error("Mes inválido. Usa el formato YYYY-MM.");
-  }
-  const y = Number(match[1]);
-  const m = Number(match[2]);
-  if (m < 1 || m > 12) {
-    throw new Error("Mes fuera de rango (01–12).");
-  }
-  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+export function getMonthDateBounds(
+  targetMonth: string,
+  billingCycle: BillingPeriod = "monthly",
+): { start: string; end: string; periodKey: string; label: string; months: number } {
+  const b = getBillingCycleBounds(targetMonth, billingCycle);
   return {
-    start: `${y}-${String(m).padStart(2, "0")}-01`,
-    end: `${y}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`,
+    start: b.start,
+    end: b.end,
+    periodKey: b.periodKey,
+    label: b.label,
+    months: b.months,
   };
 }
 
@@ -251,6 +261,7 @@ export async function getRenewalBillingConfig(): Promise<{
     config: {
       ...DEFAULT_RENEWAL_BILLING_CONFIG,
       ...data,
+      billing_cycle: normalizeBillingPeriod(data.billing_cycle, "monthly"),
       default_metodo_pago: data.default_metodo_pago === "PPD" ? "PPD" : "PUE",
     } as RenewalBillingConfig,
     migrationPending: false,
@@ -265,6 +276,7 @@ export async function saveRenewalBillingConfig(
       | "auto_stamp_enabled"
       | "send_email_enabled"
       | "copy_internal_email"
+      | "billing_cycle"
       | "days_before_renewal"
       | "send_hour"
       | "prices_include_iva"
@@ -278,17 +290,39 @@ export async function saveRenewalBillingConfig(
   updatedBy: string,
 ): Promise<RenewalBillingConfig> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const payload = {
+  const payload: Record<string, unknown> = {
     id: "default",
     ...patch,
     updated_at: new Date().toISOString(),
     updated_by: updatedBy,
   };
-  const { data, error } = await supabaseAdmin
+  let { data, error } = await supabaseAdmin
     .from("renewal_billing_config")
     .upsert(payload, { onConflict: "id" })
     .select("*")
     .single();
+
+  // Si aún no se aplica la migración 20261223000000_cron_billing_periods.sql,
+  // guardar el resto de la configuración sin fallar.
+  if (error && isMissingColumnError(error) && "billing_cycle" in payload) {
+    const requestedCycle = normalizeBillingPeriod(payload["billing_cycle"], "monthly");
+    delete payload["billing_cycle"];
+    const retry = await supabaseAdmin
+      .from("renewal_billing_config")
+      .upsert(payload, { onConflict: "id" })
+      .select("*")
+      .single();
+    if (!retry.error && retry.data) {
+      return {
+        ...DEFAULT_RENEWAL_BILLING_CONFIG,
+        ...retry.data,
+        billing_cycle: requestedCycle,
+        default_metodo_pago: retry.data.default_metodo_pago === "PPD" ? "PPD" : "PUE",
+      } as RenewalBillingConfig;
+    }
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (isMissingTableError(error)) {
     throw new Error(
@@ -301,6 +335,7 @@ export async function saveRenewalBillingConfig(
   return {
     ...DEFAULT_RENEWAL_BILLING_CONFIG,
     ...data,
+    billing_cycle: normalizeBillingPeriod(data.billing_cycle, "monthly"),
     default_metodo_pago: data.default_metodo_pago === "PPD" ? "PPD" : "PUE",
   } as RenewalBillingConfig;
 }
@@ -359,22 +394,28 @@ export async function listRenewalInvoiceRuns(targetMonth?: string): Promise<{
 export async function buildMonthlyRenewalGroups(
   targetMonth: string,
   config: RenewalBillingConfig,
-): Promise<{ groups: MonthlyRenewalGroup[]; migrationPending: boolean }> {
+  billingCycleOverride?: BillingPeriod,
+): Promise<{
+  groups: MonthlyRenewalGroup[];
+  migrationPending: boolean;
+  bounds: ReturnType<typeof getBillingCycleBounds>;
+}> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { start, end } = getMonthDateBounds(targetMonth);
+  const effectiveCycle: BillingPeriod = billingCycleOverride ?? config.billing_cycle ?? "monthly";
+  const bounds = getBillingCycleBounds(targetMonth, effectiveCycle);
 
   const [renRes, custRes, runsRes] = await Promise.all([
     supabaseAdmin
       .from("renovaciones")
       .select("*")
-      .gte("renewal_date", start)
-      .lte("renewal_date", end)
+      .gte("renewal_date", bounds.start)
+      .lte("renewal_date", bounds.end)
       .not("status", "in", "(baja,cancelada)")
       .order("renewal_date", { ascending: true }),
     supabaseAdmin
       .from("customers")
       .select("customer_number, full_name, email, phone, billing"),
-    listRenewalInvoiceRuns(targetMonth),
+    listRenewalInvoiceRuns(bounds.periodKey),
   ]);
 
   if (renRes.error) throw new Error(renRes.error.message);
@@ -438,7 +479,7 @@ export async function buildMonthlyRenewalGroups(
       keyPart = `n:${resolvedName.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 40)}`;
     }
 
-    const groupKey = `${targetMonth}:${keyPart}`;
+    const groupKey = `${bounds.periodKey}:${keyPart}`;
     const existing = grouped.get(groupKey);
     if (existing) {
       existing.rows.push(row);
@@ -471,14 +512,18 @@ export async function buildMonthlyRenewalGroups(
     const items: GroupedRenewalItem[] = entry.rows.map((r) => {
       const rawAmount = Math.max(0, Number(r.amount ?? 0));
       const unitPriceNet = config.prices_include_iva ? round2(rawAmount / 1.16) : round2(rawAmount);
-      const ivaAmount = round2(unitPriceNet * 0.16);
+      const ivaAmount = config.prices_include_iva
+        ? round2(rawAmount - unitPriceNet)
+        : round2(unitPriceNet * 0.16);
       const lineTotal = round2(unitPriceNet + ivaAmount);
 
       const label = String(r.variant_name || "Renovación de servicio GPS").trim();
       const unitTag = [r.unit_name ? `Unidad: ${r.unit_name}` : "", r.imei ? `IMEI: ${r.imei}` : ""]
         .filter(Boolean)
         .join(" · ");
-      const description = unitTag ? `${label} (${unitTag})` : `${label} — ${targetMonth}`;
+      const description = unitTag
+        ? `${label} (${unitTag}) — ${bounds.periodKey}`
+        : `${label} — ${bounds.label}`;
 
       return {
         renewalId: String(r.id),
@@ -487,7 +532,7 @@ export async function buildMonthlyRenewalGroups(
         platform: String(r.platform || "ORB-LITE"),
         unitName: r.unit_name ? String(r.unit_name) : null,
         imei: r.imei ? String(r.imei) : null,
-        period: String(r.renewal_period || "annual"),
+        period: normalizeBillingPeriod(r.renewal_period, "annual"),
         renewalDate: String(r.renewal_date || "").slice(0, 10),
         rawAmount: round2(rawAmount),
         unitPriceNet,
@@ -511,7 +556,10 @@ export async function buildMonthlyRenewalGroups(
     const run = runByKey.get(groupKey);
     groups.push({
       groupKey,
-      targetMonth,
+      targetMonth: bounds.periodKey,
+      billingCycle: bounds.cycle,
+      periodLabel: bounds.label,
+      periodMonths: bounds.months,
       customerNumber: entry.customerNumber,
       customerName: String(
         first.customer_name || entry.customer?.full_name || legalName || "Cliente",
@@ -548,7 +596,7 @@ export async function buildMonthlyRenewalGroups(
   }
 
   groups.sort((a, b) => b.total - a.total || a.customerName.localeCompare(b.customerName));
-  return { groups, migrationPending: runsRes.migrationPending };
+  return { groups, migrationPending: runsRes.migrationPending, bounds };
 }
 
 function pickId(obj: any): string {
@@ -582,7 +630,10 @@ async function sleep(ms: number): Promise<void> {
 }
 
 export interface RunBatchResult {
-  targetMonth: string;
+  targetMonth: string; // periodKey (ej. 2027-01, 2027-Q1, 2027-S1, 2027)
+  billingCycle: BillingPeriod;
+  periodLabel: string;
+  periodMonths: number;
   dryRun: boolean;
   totalGroups: number;
   stampedCount: number;
@@ -602,8 +653,30 @@ export interface RunBatchResult {
   }>;
 }
 
+async function upsertInvoiceRunSafe(
+  supabaseAdmin: any,
+  row: Record<string, unknown>,
+  billingCycle: BillingPeriod,
+  periodMonths: number,
+) {
+  const withCycle = {
+    ...row,
+    billing_cycle: billingCycle,
+    period_months: periodMonths,
+  };
+  const first = await supabaseAdmin
+    .from("renewal_invoice_runs")
+    .upsert(withCycle, { onConflict: "group_key" });
+  if (first.error && isMissingColumnError(first.error)) {
+    await supabaseAdmin
+      .from("renewal_invoice_runs")
+      .upsert(row, { onConflict: "group_key" });
+  }
+}
+
 export async function runRenewalInvoicingBatch(options: {
   targetMonth: string;
+  billingCycle?: BillingPeriod | undefined;
   dryRun: boolean;
   groupKeys?: string[] | undefined;
   configOverride?: RenewalBillingConfig | undefined;
@@ -613,14 +686,22 @@ export async function runRenewalInvoicingBatch(options: {
     ? { config: options.configOverride, migrationPending: false }
     : await getRenewalBillingConfig();
 
-  const { groups } = await buildMonthlyRenewalGroups(options.targetMonth, config);
+  const effectiveCycle: BillingPeriod = options.billingCycle ?? config.billing_cycle ?? "monthly";
+  const { groups, bounds } = await buildMonthlyRenewalGroups(
+    options.targetMonth,
+    config,
+    effectiveCycle,
+  );
   const selected =
     options.groupKeys && options.groupKeys.length > 0
       ? groups.filter((g) => options.groupKeys!.includes(g.groupKey))
       : groups;
 
   const result: RunBatchResult = {
-    targetMonth: options.targetMonth,
+    targetMonth: bounds.periodKey,
+    billingCycle: bounds.cycle,
+    periodLabel: bounds.label,
+    periodMonths: bounds.months,
     dryRun: options.dryRun,
     totalGroups: selected.length,
     stampedCount: 0,
@@ -723,7 +804,8 @@ export async function runRenewalInvoicingBatch(options: {
 
     if (!g.readyToStamp) {
       result.missingFiscalCount += 1;
-      await supabaseAdmin.from("renewal_invoice_runs").upsert(
+      await upsertInvoiceRunSafe(
+        supabaseAdmin,
         {
           group_key: g.groupKey,
           target_month: g.targetMonth,
@@ -741,7 +823,8 @@ export async function runRenewalInvoicingBatch(options: {
           error_message: `Faltan: ${g.missingFields.join(", ")}`,
           updated_at: new Date().toISOString(),
         },
-        { onConflict: "group_key" },
+        g.billingCycle,
+        g.periodMonths,
       );
       result.details.push({
         groupKey: g.groupKey,
@@ -858,7 +941,8 @@ export async function runRenewalInvoicingBatch(options: {
 
         result.stampedCount += 1;
 
-        await supabaseAdmin.from("renewal_invoice_runs").upsert(
+        await upsertInvoiceRunSafe(
+          supabaseAdmin,
           {
             group_key: g.groupKey,
             target_month: g.targetMonth,
@@ -881,7 +965,8 @@ export async function runRenewalInvoicingBatch(options: {
             error_message: null,
             updated_at: new Date().toISOString(),
           },
-          { onConflict: "group_key" },
+          g.billingCycle,
+          g.periodMonths,
         );
 
         // Pausa ligera entre timbrados para evitar HTTP 429 en Facty
@@ -894,7 +979,8 @@ export async function runRenewalInvoicingBatch(options: {
           result.rateLimited = true;
         }
         result.failedCount += 1;
-        await supabaseAdmin.from("renewal_invoice_runs").upsert(
+        await upsertInvoiceRunSafe(
+          supabaseAdmin,
           {
             group_key: g.groupKey,
             target_month: g.targetMonth,
@@ -912,7 +998,8 @@ export async function runRenewalInvoicingBatch(options: {
             error_message: msg,
             updated_at: new Date().toISOString(),
           },
-          { onConflict: "group_key" },
+          g.billingCycle,
+          g.periodMonths,
         );
         result.details.push({
           groupKey: g.groupKey,
@@ -1035,6 +1122,8 @@ export async function runRenewalInvoicingBatch(options: {
           last_run_summary: {
             source: options.triggerSource,
             targetMonth: result.targetMonth,
+            billingCycle: result.billingCycle,
+            periodLabel: result.periodLabel,
             stampedCount: result.stampedCount,
             emailedCount: result.emailedCount,
             skippedCount: result.skippedCount,

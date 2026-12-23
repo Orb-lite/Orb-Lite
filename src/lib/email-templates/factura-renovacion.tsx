@@ -11,6 +11,7 @@ import {
   Text,
 } from "@react-email/components";
 import * as React from "react";
+import { formatBillingPeriodLabel } from "@/lib/billing-period";
 import type { TemplateEntry } from "./registry";
 
 export interface RenewalInvoiceEmailItem {
@@ -124,7 +125,7 @@ export const FacturaRenovacionEmail = ({
                       item.platform,
                       item.unitName ? `Unidad: ${item.unitName}` : "",
                       item.imei ? `IMEI: ${item.imei}` : "",
-                      item.period === "monthly" ? "Mensual" : item.period === "annual" ? "Anual" : "",
+                      formatBillingPeriodLabel(item.period),
                     ]
                       .filter(Boolean)
                       .join(" · ")}

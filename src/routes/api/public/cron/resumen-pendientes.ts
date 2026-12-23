@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { verifyCronSecret } from "@/lib/cron-auth.server";
 import { sendTemplateEmail } from "@/lib/email-templates/send-email";
 
 const fmt = (iso: string) =>
@@ -24,12 +25,7 @@ function summarizeItems(items: unknown): string {
 }
 
 async function handle(request: Request) {
-  const secret = process.env["CRON_RESUMEN_SECRET"] ?? process.env["CRON_SECRET"];
-  const provided =
-    request.headers.get("x-cron-secret") ??
-    (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
-
-  if (!secret || !provided || provided !== secret) {
+  if (!verifyCronSecret(request)) {
     return new Response("Unauthorized", { status: 401 });
   }
 

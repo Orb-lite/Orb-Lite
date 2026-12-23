@@ -2,10 +2,12 @@ import equipoSim from "@/assets/equipo-gps-sim.jpg";
 import equipoNoSim from "@/assets/equipo-gps-nosim.jpg";
 import equipoGps from "@/assets/equipo-gps.jpg";
 
+import type { BillingPeriod } from "@/lib/billing-period";
+
 export type ProductCategory = "B2B" | "B2C" | "RENOVATION";
 
 export type RenewalKind = "platform" | "sim" | "both";
-export type RenewalPeriod = "monthly" | "annual";
+export type RenewalPeriod = BillingPeriod;
 
 export interface ProductVariant {
   id: string;

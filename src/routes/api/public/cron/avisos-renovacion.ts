@@ -1,21 +1,43 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { normalizeBillingPeriod } from "@/lib/billing-period";
+import { verifyCronSecret } from "@/lib/cron-auth.server";
 import { sendTemplateEmail } from "@/lib/email-templates/send-email";
 import { evaluateRenewalNotice, isMissingTableError } from "@/lib/scheduled-emails.server";
 
 async function handle(request: Request) {
-  const secret = process.env["CRON_RESUMEN_SECRET"] ?? process.env["CRON_SECRET"];
-  const provided =
-    request.headers.get("x-cron-secret") ??
-    (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
-  if (!secret || !provided || provided !== secret) {
+  if (!verifyCronSecret(request)) {
     return new Response("Unauthorized", { status: 401 });
   }
 
+  const url = new URL(request.url);
+  const rawPeriodFilter = (url.searchParams.get("period") ?? "").trim();
+  const hasValidFilter =
+    rawPeriodFilter.length > 0 &&
+    /^(monthly|quarterly|semiannual|annual|mensual|trimestral|semestral|anual|1m|3m|6m|12m)$/i.test(
+      rawPeriodFilter,
+    );
+  if (rawPeriodFilter && !hasValidFilter) {
+    return Response.json(
+      {
+        ok: false,
+        error: "Parámetro period inválido. Usa: monthly, quarterly, semiannual o annual.",
+      },
+      { status: 400 },
+    );
+  }
+  const periodFilter = hasValidFilter ? normalizeBillingPeriod(rawPeriodFilter) : null;
+
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { data, error } = await supabaseAdmin
+  let query = supabaseAdmin
     .from("renovaciones")
     .select("*")
-    .neq("status", "baja");
+    .not("status", "in", "(baja,cancelada)");
+
+  if (periodFilter) {
+    query = query.eq("renewal_period", periodFilter);
+  }
+
+  const { data, error } = await query;
 
   if (error) {
     return new Response(JSON.stringify({ ok: false, error: error.message }), {
@@ -111,7 +133,14 @@ async function handle(request: Request) {
   }
 
   return new Response(
-    JSON.stringify({ ok: true, sent, skipped, failed, reviewed: (data ?? []).length }),
+    JSON.stringify({
+      ok: true,
+      periodFilter,
+      sent,
+      skipped,
+      failed,
+      reviewed: (data ?? []).length,
+    }),
     { headers: { "content-type": "application/json" } },
   );
 }

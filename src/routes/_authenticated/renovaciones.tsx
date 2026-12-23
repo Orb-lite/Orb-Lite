@@ -11,6 +11,13 @@ import { Label } from "@/components/ui/label";
 import { mxn } from "@/components/solicitud-card";
 import { supabase } from "@/integrations/supabase/client";
 import { RenewalGmailPanel } from "@/components/RenewalGmailPanel";
+import {
+  BILLING_PERIOD_LABELS,
+  BILLING_PERIOD_OPTIONS,
+  getNextRenewalDateForPeriod,
+  normalizeBillingPeriod,
+  type BillingPeriod,
+} from "@/lib/billing-period";
 
 export const Route = createFileRoute("/_authenticated/renovaciones")({
   head: () => ({
@@ -25,7 +32,7 @@ export const Route = createFileRoute("/_authenticated/renovaciones")({
       { property: "og:title", content: "Panel de renovaciones · ORB-LITE" },
       {
         property: "og:description",
-        content: "Control de renovaciones mensuales y anuales de plataforma y chip.",
+        content: "Control de renovaciones mensuales, trimestrales, semestrales y anuales de plataforma y chip.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
@@ -35,7 +42,7 @@ export const Route = createFileRoute("/_authenticated/renovaciones")({
 });
 
 type Platform = "ORB-LITE" | "ORB-FULL";
-type Period = "monthly" | "annual";
+type Period = BillingPeriod;
 type Kind = "platform" | "sim" | "both";
 
 const STATUSES = ["activa", "por_vencer", "adeudo", "cancelada"] as const;
@@ -46,15 +53,11 @@ const STATUS_LABEL: Record<(typeof STATUSES)[number], string> = {
   cancelada: "Cancelada",
 };
 
-const PERIOD_LABEL: Record<Period, string> = { monthly: "Mensual", annual: "Anual" };
+const PERIOD_LABEL: Record<Period, string> = BILLING_PERIOD_LABELS;
 
-/** Mensual: día 1 del mes siguiente. Anual: día 1 del mismo mes del año siguiente. */
+/** Día 1 sumando 1 (mensual), 3 (trimestral), 6 (semestral) o 12 (anual) meses. */
 function nextRenewalDate(period: Period, from: Date = new Date()): string {
-  const y = from.getUTCFullYear();
-  const m = from.getUTCMonth();
-  const next =
-    period === "monthly" ? new Date(Date.UTC(y, m + 1, 1)) : new Date(Date.UTC(y + 1, m, 1));
-  return next.toISOString().slice(0, 10);
+  return getNextRenewalDateForPeriod(period, from);
 }
 
 const RENOVATION_VARIANTS = PRODUCTS.find((p) => p.category === "RENOVATION")?.variants ?? [];
@@ -185,8 +188,14 @@ function RenovacionesPage() {
       )
     : forPlatform;
 
-  const monthly = visible.filter((r) => r.renewal_period === "monthly");
-  const annual = visible.filter((r) => r.renewal_period !== "monthly");
+  const monthly = visible.filter((r) => normalizeBillingPeriod(r.renewal_period, "annual") === "monthly");
+  const quarterly = visible.filter(
+    (r) => normalizeBillingPeriod(r.renewal_period, "annual") === "quarterly",
+  );
+  const semiannual = visible.filter(
+    (r) => normalizeBillingPeriod(r.renewal_period, "annual") === "semiannual",
+  );
+  const annual = visible.filter((r) => normalizeBillingPeriod(r.renewal_period, "annual") === "annual");
   const totalMonto = visible.reduce((s, r) => s + Number(r.amount ?? 0), 0);
 
   function startEdit(row: any) {
@@ -307,13 +316,21 @@ function RenovacionesPage() {
               <Field label="Periodo">
                 <select
                   value={form.renewalPeriod}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, renewalPeriod: e.target.value as Period }))
-                  }
+                  onChange={(e) => {
+                    const nextPeriod = e.target.value as Period;
+                    setForm((f) => ({
+                      ...f,
+                      renewalPeriod: nextPeriod,
+                      renewalDate: f.id ? f.renewalDate : nextRenewalDate(nextPeriod),
+                    }));
+                  }}
                   className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground"
                 >
-                  <option value="monthly">Mensual</option>
-                  <option value="annual">Anual</option>
+                  {BILLING_PERIOD_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </Field>
 
@@ -476,6 +493,20 @@ function RenovacionesPage() {
               pending={removal.isPending}
             />
             <Group
+              title={`Trimestrales · ${platform}`}
+              rows={quarterly}
+              onEdit={startEdit}
+              onDelete={(id) => removal.mutate(id)}
+              pending={removal.isPending}
+            />
+            <Group
+              title={`Semestrales · ${platform}`}
+              rows={semiannual}
+              onEdit={startEdit}
+              onDelete={(id) => removal.mutate(id)}
+              pending={removal.isPending}
+            />
+            <Group
               title={`Anuales · ${platform}`}
               rows={annual}
               onEdit={startEdit}
@@ -514,7 +545,7 @@ function Group({
             <div>
               <p className="text-sm text-primary">
                 {row.platform ?? "ORB-LITE"} ·{" "}
-                {PERIOD_LABEL[(row.renewal_period ?? "annual") as Period]}
+                {PERIOD_LABEL[normalizeBillingPeriod(row.renewal_period, "annual")]}
               </p>
               <p className="text-base text-foreground">{row.variant_name}</p>
               <p className="text-sm text-muted-foreground">

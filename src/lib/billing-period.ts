@@ -1,0 +1,211 @@
+export type BillingPeriod = "monthly" | "quarterly" | "semiannual" | "annual";
+
+export const BILLING_PERIODS: BillingPeriod[] = [
+  "monthly",
+  "quarterly",
+  "semiannual",
+  "annual",
+];
+
+export const BILLING_PERIOD_MONTHS: Record<BillingPeriod, number> = {
+  monthly: 1,
+  quarterly: 3,
+  semiannual: 6,
+  annual: 12,
+};
+
+export const BILLING_PERIOD_LABELS: Record<BillingPeriod, string> = {
+  monthly: "Mensual",
+  quarterly: "Trimestral",
+  semiannual: "Semestral",
+  annual: "Anual",
+};
+
+export const BILLING_PERIOD_OPTIONS: Array<{
+  value: BillingPeriod;
+  label: string;
+  shortLabel: string;
+  months: number;
+  description: string;
+}> = [
+  {
+    value: "monthly",
+    label: "Mensual (1 mes)",
+    shortLabel: "Mensual",
+    months: 1,
+    description: "Agrupa renovaciones de 1 mes calendario.",
+  },
+  {
+    value: "quarterly",
+    label: "Trimestral (3 meses)",
+    shortLabel: "Trimestral",
+    months: 3,
+    description: "Agrupa renovaciones de un trimestre completo (3 meses).",
+  },
+  {
+    value: "semiannual",
+    label: "Semestral (6 meses)",
+    shortLabel: "Semestral",
+    months: 6,
+    description: "Agrupa renovaciones de un semestre completo (6 meses).",
+  },
+  {
+    value: "annual",
+    label: "Anual (12 meses)",
+    shortLabel: "Anual",
+    months: 12,
+    description: "Agrupa renovaciones de un año completo (12 meses).",
+  },
+];
+
+const SHORT_MONTHS_ES = [
+  "Ene",
+  "Feb",
+  "Mar",
+  "Abr",
+  "May",
+  "Jun",
+  "Jul",
+  "Ago",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dic",
+];
+
+export function isBillingPeriod(value: unknown): value is BillingPeriod {
+  return (
+    value === "monthly" ||
+    value === "quarterly" ||
+    value === "semiannual" ||
+    value === "annual"
+  );
+}
+
+export function normalizeBillingPeriod(
+  raw: unknown,
+  fallback: BillingPeriod = "monthly",
+): BillingPeriod {
+  const s = String(raw ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+
+  if (s === "monthly" || s === "mensual" || s === "mes" || s === "1m") return "monthly";
+  if (s === "quarterly" || s === "trimestral" || s === "trimestre" || s === "3m") {
+    return "quarterly";
+  }
+  if (s === "semiannual" || s === "semestral" || s === "semestre" || s === "6m") {
+    return "semiannual";
+  }
+  if (s === "annual" || s === "yearly" || s === "anual" || s === "ano" || s === "12m") {
+    return "annual";
+  }
+  return fallback;
+}
+
+export function formatBillingPeriodLabel(raw: unknown): string {
+  if (raw == null || raw === "") return "";
+  return BILLING_PERIOD_LABELS[normalizeBillingPeriod(raw, "annual")];
+}
+
+/** Calcula la próxima fecha de renovación (siempre el día 1) sumando 1, 3, 6 o 12 meses. */
+export function getNextRenewalDateForPeriod(
+  period: BillingPeriod,
+  from: Date = new Date(),
+): string {
+  const monthsToAdd = BILLING_PERIOD_MONTHS[period] ?? 12;
+  const next = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + monthsToAdd, 1));
+  return next.toISOString().slice(0, 10);
+}
+
+export interface BillingCycleBounds {
+  cycle: BillingPeriod;
+  months: number;
+  startMonth: string; // YYYY-MM
+  start: string; // YYYY-MM-01
+  end: string; // YYYY-MM-DD (último día del ciclo)
+  periodKey: string; // clave idempotente para renewal_invoice_runs.target_month / group_key
+  label: string; // ej. "Ene–Mar 2027 (Trimestral)"
+}
+
+/**
+ * Calcula el rango exacto de fechas y la clave idempotente de un ciclo de facturación
+ * (`monthly`, `quarterly`, `semiannual` o `annual`) a partir del mes inicial (`YYYY-MM`).
+ */
+export function getBillingCycleBounds(
+  startMonth: string,
+  cycle: BillingPeriod = "monthly",
+): BillingCycleBounds {
+  const match = startMonth.trim().match(/^(\d{4})-(0[1-9]|1[0-2])$/);
+  if (!match) {
+    throw new Error("Mes inicial inválido. Usa el formato YYYY-MM.");
+  }
+
+  const year = Number(match[1]);
+  const month1 = Number(match[2]); // 1..12
+  const months = BILLING_PERIOD_MONTHS[cycle] ?? 1;
+
+  const startDate = new Date(Date.UTC(year, month1 - 1, 1));
+  const endMonthDate = new Date(Date.UTC(year, month1 - 1 + months, 0)); // último día del mes final
+
+  const startStr = startDate.toISOString().slice(0, 10);
+  const endStr = endMonthDate.toISOString().slice(0, 10);
+
+  const startMonthLabel = SHORT_MONTHS_ES[startDate.getUTCMonth()] ?? "";
+  const endMonthLabel = SHORT_MONTHS_ES[endMonthDate.getUTCMonth()] ?? "";
+  const startYear = startDate.getUTCFullYear();
+  const endYear = endMonthDate.getUTCFullYear();
+
+  let periodKey: string;
+  let label: string;
+
+  if (cycle === "monthly") {
+    // Mantiene compatibilidad exacta con registros existentes YYYY-MM
+    periodKey = `${startYear}-${String(month1).padStart(2, "0")}`;
+    label = `${startMonthLabel} ${startYear} (Mensual)`;
+  } else if (cycle === "quarterly") {
+    if (month1 === 1 || month1 === 4 || month1 === 7 || month1 === 10) {
+      const q = Math.floor((month1 - 1) / 3) + 1;
+      periodKey = `${startYear}-Q${q}`;
+    } else {
+      periodKey = `${startYear}-${String(month1).padStart(2, "0")}_3m`;
+    }
+    label =
+      startYear === endYear
+        ? `${startMonthLabel}–${endMonthLabel} ${startYear} (Trimestral)`
+        : `${startMonthLabel} ${startYear}–${endMonthLabel} ${endYear} (Trimestral)`;
+  } else if (cycle === "semiannual") {
+    if (month1 === 1 || month1 === 7) {
+      const s = month1 === 1 ? 1 : 2;
+      periodKey = `${startYear}-S${s}`;
+    } else {
+      periodKey = `${startYear}-${String(month1).padStart(2, "0")}_6m`;
+    }
+    label =
+      startYear === endYear
+        ? `${startMonthLabel}–${endMonthLabel} ${startYear} (Semestral)`
+        : `${startMonthLabel} ${startYear}–${endMonthLabel} ${endYear} (Semestral)`;
+  } else {
+    if (month1 === 1) {
+      periodKey = `${startYear}`;
+    } else {
+      periodKey = `${startYear}-${String(month1).padStart(2, "0")}_12m`;
+    }
+    label =
+      startYear === endYear
+        ? `${startYear} (Anual)`
+        : `${startMonthLabel} ${startYear}–${endMonthLabel} ${endYear} (Anual)`;
+  }
+
+  return {
+    cycle,
+    months,
+    startMonth: `${startYear}-${String(month1).padStart(2, "0")}`,
+    start: startStr,
+    end: endStr,
+    periodKey,
+    label,
+  };
+}

@@ -30,6 +30,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  BILLING_PERIOD_OPTIONS,
+  formatBillingPeriodLabel,
+  normalizeBillingPeriod,
+  type BillingPeriod,
+} from "@/lib/billing-period";
+import {
   renewalInvoicingGetOverview,
   renewalInvoicingRunNow,
   renewalInvoicingSaveConfig,
@@ -43,6 +49,12 @@ import type {
 interface RenewalOverviewData {
   config: RenewalBillingConfig;
   targetMonth: string;
+  billingCycle: BillingPeriod;
+  periodKey: string;
+  periodLabel: string;
+  periodStart: string;
+  periodEnd: string;
+  periodMonths: number;
   groups: MonthlyRenewalGroup[];
   migrationPending: boolean;
   envStatus: {
@@ -82,6 +94,8 @@ export function CrmRenewalSchedulerPanel() {
   const fnRun = useServerFn(renewalInvoicingRunNow);
 
   const [targetMonth, setTargetMonth] = React.useState<string>(() => nextMonthDefault());
+  const [billingCycle, setBillingCycle] = React.useState<BillingPeriod>("monthly");
+  const [cycleInitialized, setCycleInitialized] = React.useState(false);
   const [confirmBatch, setConfirmBatch] = React.useState<{
     groupKeys?: string[];
     label: string;
@@ -92,10 +106,12 @@ export function CrmRenewalSchedulerPanel() {
   const [lastRunResult, setLastRunResult] = React.useState<RunBatchResult | null>(null);
 
   const overviewQuery = useQuery<RenewalOverviewData>({
-    queryKey: ["renewal-invoicing-overview", targetMonth],
+    queryKey: ["renewal-invoicing-overview", targetMonth, billingCycle],
     queryFn: async () => {
       const accessToken = await getCrmAccessToken();
-      return (await fnOverview({ data: { accessToken, targetMonth } })) as RenewalOverviewData;
+      return (await fnOverview({
+        data: { accessToken, targetMonth, billingCycle },
+      })) as RenewalOverviewData;
     },
     staleTime: 60_000,
     retry: false,
@@ -107,6 +123,7 @@ export function CrmRenewalSchedulerPanel() {
     auto_stamp_enabled: false,
     send_email_enabled: true,
     copy_internal_email: true,
+    billing_cycle: "monthly" as BillingPeriod,
     days_before_renewal: 5,
     send_hour: 9,
     prices_include_iva: true,
@@ -120,11 +137,13 @@ export function CrmRenewalSchedulerPanel() {
   React.useEffect(() => {
     const cfg = overviewQuery.data?.config;
     if (!cfg) return;
+    const resolvedCycle = normalizeBillingPeriod(cfg.billing_cycle, "monthly");
     setForm({
       enabled: Boolean(cfg.enabled),
       auto_stamp_enabled: Boolean(cfg.auto_stamp_enabled),
       send_email_enabled: Boolean(cfg.send_email_enabled),
       copy_internal_email: Boolean(cfg.copy_internal_email),
+      billing_cycle: resolvedCycle,
       days_before_renewal: Number(cfg.days_before_renewal ?? 5),
       send_hour: Number(cfg.send_hour ?? 9),
       prices_include_iva: Boolean(cfg.prices_include_iva),
@@ -134,7 +153,11 @@ export function CrmRenewalSchedulerPanel() {
       default_clave_prod_serv: String(cfg.default_clave_prod_serv || "83111603"),
       default_clave_unidad: String(cfg.default_clave_unidad || "E48"),
     });
-  }, [overviewQuery.data?.config]);
+    if (!cycleInitialized) {
+      setBillingCycle(resolvedCycle);
+      setCycleInitialized(true);
+    }
+  }, [overviewQuery.data?.config, cycleInitialized]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -149,6 +172,7 @@ export function CrmRenewalSchedulerPanel() {
       });
     },
     onSuccess: () => {
+      setBillingCycle(form.billing_cycle);
       toast.success("Programación de renovaciones guardada");
       queryClient.invalidateQueries({ queryKey: ["renewal-invoicing-overview"] });
     },
@@ -167,6 +191,7 @@ export function CrmRenewalSchedulerPanel() {
         data: {
           accessToken,
           targetMonth,
+          billingCycle,
           dryRun: vars.dryRun,
           ...(vars.groupKeys ? { groupKeys: vars.groupKeys } : {}),
         },
@@ -215,12 +240,13 @@ export function CrmRenewalSchedulerPanel() {
               </p>
             </div>
             <h3 className="font-display text-lg text-foreground">
-              Facturación y envío automático por mes
+              Facturación y envío automático ({formatBillingPeriodLabel(billingCycle).toLowerCase()})
             </h3>
             <p className="text-xs text-muted-foreground max-w-2xl">
               Agrupa automáticamente todos los equipos de cada cliente que se renuevan en el mismo
-              mes en <strong>una sola factura</strong> por el monto total de esos equipos, la timbra
-              en Facty y la envía al correo del cliente sin duplicar cobros.
+              periodo (<strong>mensual, trimestral, semestral o anual</strong>) en{" "}
+              <strong>una sola factura</strong> por el monto total, la timbra en Facty y la envía al
+              correo del cliente sin duplicar cobros.
             </p>
           </div>
           <Button
@@ -335,7 +361,25 @@ export function CrmRenewalSchedulerPanel() {
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1">
-            <Label className="text-xs">Días antes del mes de renovación</Label>
+            <Label className="text-xs">Periodicidad del cron</Label>
+            <select
+              value={form.billing_cycle}
+              onChange={(e) => {
+                const next = e.target.value as BillingPeriod;
+                setForm((f) => ({ ...f, billing_cycle: next }));
+                setBillingCycle(next);
+              }}
+              className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground"
+            >
+              {BILLING_PERIOD_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Días antes del corte de renovación</Label>
             <Input
               type="number"
               min={0}
@@ -449,11 +493,12 @@ export function CrmRenewalSchedulerPanel() {
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
           <p className="text-[11px] text-muted-foreground">
-            Endpoint para tu programador de tareas (Cron):{" "}
+            Endpoint Cron:{" "}
             <span className="font-mono text-foreground">
-              POST /api/public/cron/facturar-renovaciones
+              POST /api/public/cron/facturar-renovaciones?cycle={form.billing_cycle}
             </span>{" "}
-            con encabezado <span className="font-mono">x-cron-secret</span>.
+            con encabezado <span className="font-mono">x-cron-secret</span> o{" "}
+            <span className="font-mono">Authorization: Bearer</span>.
           </p>
           <Button
             size="sm"
@@ -467,21 +512,43 @@ export function CrmRenewalSchedulerPanel() {
         </div>
       </section>
 
-      {/* Vista previa agrupada del mes */}
+      {/* Vista previa agrupada del periodo */}
       <section className="rounded-xl border border-border bg-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-end gap-3">
             <div className="space-y-0.5">
-              <Label className="text-xs text-muted-foreground">Mes a facturar (consolidado)</Label>
+              <Label className="text-xs text-muted-foreground">Mes inicial</Label>
               <Input
                 type="month"
                 value={targetMonth}
                 onChange={(e) => {
                   if (e.target.value) setTargetMonth(e.target.value);
                 }}
-                className="w-44"
+                className="w-40"
               />
             </div>
+            <div className="space-y-0.5">
+              <Label className="text-xs text-muted-foreground">Rango a agrupar</Label>
+              <select
+                value={billingCycle}
+                onChange={(e) => setBillingCycle(e.target.value as BillingPeriod)}
+                className="h-9 rounded-md border border-border bg-background px-3 py-1.5 text-xs text-foreground"
+              >
+                {BILLING_PERIOD_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {data?.periodLabel ? (
+              <div className="pb-1.5 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">{data.periodLabel}</span> ·{" "}
+                <span className="font-mono">
+                  {data.periodStart} → {data.periodEnd}
+                </span>
+              </div>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -493,7 +560,7 @@ export function CrmRenewalSchedulerPanel() {
               className="gap-1.5"
             >
               <Play className="h-3.5 w-3.5" />
-              Simular mes (sin timbrar)
+              Simular periodo (sin timbrar)
             </Button>
             <Button
               size="sm"
@@ -504,7 +571,7 @@ export function CrmRenewalSchedulerPanel() {
               }
               onClick={() =>
                 setConfirmBatch({
-                  label: `Facturar y enviar ${pendingReadyGroups.length} cliente(s) listo(s) de ${targetMonth}`,
+                  label: `Facturar y enviar ${pendingReadyGroups.length} cliente(s) listo(s) de ${data?.periodLabel ?? targetMonth}`,
                   invoicesCount: pendingReadyGroups.length,
                   unitsCount: pendingReadyGroups.reduce((s, g) => s + g.unitsCount, 0),
                   totalAmount: pendingReadyGroups.reduce((s, g) => s + g.total, 0),
@@ -519,9 +586,9 @@ export function CrmRenewalSchedulerPanel() {
         </div>
 
         <div className="grid gap-3 sm:grid-cols-4">
-          <MiniStat label="Facturas del mes" value={String(groups.length)} />
+          <MiniStat label="Facturas del periodo" value={String(groups.length)} />
           <MiniStat label="Equipos consolidados" value={String(totalUnits)} />
-          <MiniStat label="Monto total mes" value={mxn(totalMonthAmount)} />
+          <MiniStat label="Monto total periodo" value={mxn(totalMonthAmount)} />
           <MiniStat label="Faltan datos fiscales" value={String(missingFiscalGroups.length)} />
         </div>
 
@@ -529,7 +596,7 @@ export function CrmRenewalSchedulerPanel() {
           <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs space-y-1">
             <p className="font-medium text-foreground">
               {lastRunResult.dryRun ? "Resultado de simulación" : "Resultado de ejecución"} ·{" "}
-              {lastRunResult.targetMonth}
+              {lastRunResult.periodLabel || lastRunResult.targetMonth}
             </p>
             <p className="text-muted-foreground">
               Timbradas: {lastRunResult.stampedCount} · Correos enviados:{" "}
@@ -541,7 +608,7 @@ export function CrmRenewalSchedulerPanel() {
         ) : null}
 
         {overviewQuery.isLoading ? (
-          <p className="text-sm text-muted-foreground">Agrupando renovaciones del mes…</p>
+          <p className="text-sm text-muted-foreground">Agrupando renovaciones del periodo…</p>
         ) : overviewQuery.isError ? (
           <p className="text-sm text-destructive">
             {overviewQuery.error instanceof Error
@@ -550,7 +617,7 @@ export function CrmRenewalSchedulerPanel() {
           </p>
         ) : groups.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No hay equipos programados para renovar en {targetMonth}.
+            No hay equipos programados para renovar en {data?.periodLabel ?? targetMonth}.
           </p>
         ) : (
           <div className="space-y-3">

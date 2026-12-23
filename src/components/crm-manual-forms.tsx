@@ -1,3 +1,4 @@
+import { formatBillingPeriodLabel } from "@/lib/billing-period";
 import * as React from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -504,7 +505,7 @@ export function NuevaVentaSection() {
                 <div className="mt-2 space-y-2 rounded-md border border-border/60 bg-muted/30 p-3">
                   <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
                     Datos de la renovación ({renewalMeta(line.variantId)?.platform} ·{" "}
-                    {renewalMeta(line.variantId)?.period === "monthly" ? "mensual" : "anual"})
+                    {formatBillingPeriodLabel(renewalMeta(line.variantId)?.period).toLowerCase()})
                   </p>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {renewalFieldsFor(line.variantId).map((field) => (

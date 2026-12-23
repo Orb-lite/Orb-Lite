@@ -10,6 +10,7 @@ import {
   Section,
   Text,
 } from "@react-email/components";
+import { formatBillingPeriodLabel } from "@/lib/billing-period";
 import type { TemplateEntry } from "./registry";
 
 interface Props {
@@ -66,7 +67,7 @@ const Email = ({
 
         <Section style={card}>
           <Text style={row}>Servicio: {variantName}</Text>
-          {period && <Text style={row}>Periodo: {period === "monthly" ? "Mensual" : "Anual"}</Text>}
+          {period && <Text style={row}>Periodo: {formatBillingPeriodLabel(period)}</Text>}
           <Text style={row}>Importe a renovar: {money(amount)}</Text>
           {customerNumber && <Text style={row}>Cliente #{customerNumber}</Text>}
           {unitName && <Text style={row}>Equipo en plataforma: {unitName}</Text>}
