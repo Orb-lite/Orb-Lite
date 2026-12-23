@@ -9,6 +9,7 @@
 import { renewalMeta } from "@/data/catalog";
 import {
   BILLING_PERIOD_MONTHS,
+  computeInitialRenewalDateFromSale,
   extractMexicoYearMonth,
   formatBillingPeriodLabel,
   getNextRenewalDateForPeriod,
@@ -117,7 +118,7 @@ export async function syncRenewalsFromOrder(
     const imeiBase = qty === 1 ? cleanStr(renObj["imei"]) : null;
     const iccidBase = qty === 1 ? cleanStr(renObj["iccid"]) : null;
     const simPhoneBase = qty === 1 ? cleanStr(renObj["simPhone"]) : null;
-    const targetRenewalDate = advanceRenewalDateByPeriod(saleIso, plan.renewalPeriod);
+    const targetRenewalDate = computeInitialRenewalDateFromSale(saleIso, plan.renewalPeriod);
 
     for (let slot = 1; slot <= qty; slot++) {
       const slotUnitName =

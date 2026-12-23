@@ -1,6 +1,7 @@
 import { findVariant, renewalMeta } from "@/data/catalog";
 import {
   BILLING_PERIOD_MONTHS,
+  computeInitialRenewalDateFromSale,
   extractMexicoYearMonth,
   type BillingPeriod,
 } from "@/lib/billing-period";
@@ -44,9 +45,10 @@ export function computeRenewalDateFromSale(
   now: Date = new Date(),
 ): string {
   const stepMonths = BILLING_PERIOD_MONTHS[period] ?? 12;
-  const { year, monthIndex } = extractMexicoYearMonth(saleIso || now);
+  const initialIso = computeInitialRenewalDateFromSale(saleIso || now, period);
+  const initYm = extractMexicoYearMonth(initialIso);
 
-  let candidate = new Date(Date.UTC(year, monthIndex + stepMonths, 1));
+  let candidate = new Date(Date.UTC(initYm.year, initYm.monthIndex, 1));
 
   if (advanceToUpcoming) {
     const nowYm = extractMexicoYearMonth(now);

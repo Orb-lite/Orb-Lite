@@ -131,54 +131,86 @@ export function formatBillingPeriodLabel(raw: unknown): string {
   return BILLING_PERIOD_LABELS[normalizeBillingPeriod(raw, "annual")];
 }
 
-const MEXICO_YM_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+const MEXICO_YMD_FORMATTER = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/Mexico_City",
   year: "numeric",
   month: "2-digit",
+  day: "2-digit",
 });
 
 /**
- * Extrae `{ year, monthIndex }` (0..11) respetando:
+ * Extrae `{ year, monthIndex, day }` (monthIndex 0..11) respetando:
  * - Fechas puras `YYYY-MM` o `YYYY-MM-DD` literalmente (sin desplazar por zona horaria).
  * - Timestamps ISO con hora o `Date` en horario de Ciudad de México (`America/Mexico_City`).
+ */
+export function extractMexicoDateParts(raw: string | Date): {
+  year: number;
+  monthIndex: number;
+  day: number;
+} {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    const dateOnlyMatch = trimmed.match(/^(\d{4})-(0[1-9]|1[0-2])(?:-(\d{2}))?$/);
+    if (dateOnlyMatch) {
+      return {
+        year: Number(dateOnlyMatch[1]),
+        monthIndex: Number(dateOnlyMatch[2]) - 1,
+        day: dateOnlyMatch[3] ? Number(dateOnlyMatch[3]) : 1,
+      };
+    }
+    const parsed = new Date(trimmed);
+    const safe = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+    const parts = MEXICO_YMD_FORMATTER.formatToParts(safe);
+    const year = Number(parts.find((p) => p.type === "year")?.value ?? safe.getUTCFullYear());
+    const month1 = Number(parts.find((p) => p.type === "month")?.value ?? safe.getUTCMonth() + 1);
+    const day = Number(parts.find((p) => p.type === "day")?.value ?? safe.getUTCDate());
+    return { year, monthIndex: month1 - 1, day };
+  }
+
+  const safe = Number.isNaN(raw.getTime()) ? new Date() : raw;
+  const parts = MEXICO_YMD_FORMATTER.formatToParts(safe);
+  const year = Number(parts.find((p) => p.type === "year")?.value ?? safe.getUTCFullYear());
+  const month1 = Number(parts.find((p) => p.type === "month")?.value ?? safe.getUTCMonth() + 1);
+  const day = Number(parts.find((p) => p.type === "day")?.value ?? safe.getUTCDate());
+  return { year, monthIndex: month1 - 1, day };
+}
+
+/**
+ * Extrae `{ year, monthIndex }` (0..11) respetando horario de Ciudad de México.
  */
 export function extractMexicoYearMonth(raw: string | Date): {
   year: number;
   monthIndex: number;
 } {
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    const dateOnlyMatch = trimmed.match(/^(\d{4})-(0[1-9]|1[0-2])(?:-\d{2})?$/);
-    if (dateOnlyMatch) {
-      return {
-        year: Number(dateOnlyMatch[1]),
-        monthIndex: Number(dateOnlyMatch[2]) - 1,
-      };
-    }
-    const parsed = new Date(trimmed);
-    const safe = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
-    const parts = MEXICO_YM_FORMATTER.formatToParts(safe);
-    const year = Number(parts.find((p) => p.type === "year")?.value ?? safe.getUTCFullYear());
-    const month1 = Number(parts.find((p) => p.type === "month")?.value ?? safe.getUTCMonth() + 1);
-    return { year, monthIndex: month1 - 1 };
-  }
-
-  const safe = Number.isNaN(raw.getTime()) ? new Date() : raw;
-  const parts = MEXICO_YM_FORMATTER.formatToParts(safe);
-  const year = Number(parts.find((p) => p.type === "year")?.value ?? safe.getUTCFullYear());
-  const month1 = Number(parts.find((p) => p.type === "month")?.value ?? safe.getUTCMonth() + 1);
-  return { year, monthIndex: month1 - 1 };
+  const { year, monthIndex } = extractMexicoDateParts(raw);
+  return { year, monthIndex };
 }
 
-/** Calcula la próxima fecha de renovación (siempre el día 1 en hora CDMX) sumando 1, 3, 6 o 12 meses. */
+/**
+ * Calcula la fecha del PRIMER cobro de renovación desde una venta (siempre día 1 en hora CDMX):
+ * - Mensual (`1 mes`):
+ *   - Si la compra se hizo del día 1 al 15: se cobra el 1ero del mes siguiente (+1 mes).
+ *   - Si pasó del día 15 (16 al 31): se brinca al 1ero del 2do mes siguiente (+2 meses).
+ *     Ej.: compra el 16 de enero → primer cobro el 1ero de marzo.
+ * - Trimestral (3), Semestral (6) y Anual (12): siempre +3, +6 o +12 meses (día 1).
+ */
+export function computeInitialRenewalDateFromSale(
+  saleDate: string | Date,
+  period: BillingPeriod,
+): string {
+  const { year, monthIndex, day } = extractMexicoDateParts(saleDate);
+  const monthsToAdd =
+    period === "monthly" ? (day > 15 ? 2 : 1) : (BILLING_PERIOD_MONTHS[period] ?? 12);
+  const next = new Date(Date.UTC(year, monthIndex + monthsToAdd, 1));
+  return next.toISOString().slice(0, 10);
+}
+
+/** Calcula la próxima fecha de renovación desde una compra/alta (siempre el día 1 en hora CDMX). */
 export function getNextRenewalDateForPeriod(
   period: BillingPeriod,
   from: Date = new Date(),
 ): string {
-  const monthsToAdd = BILLING_PERIOD_MONTHS[period] ?? 12;
-  const { year, monthIndex } = extractMexicoYearMonth(from);
-  const next = new Date(Date.UTC(year, monthIndex + monthsToAdd, 1));
-  return next.toISOString().slice(0, 10);
+  return computeInitialRenewalDateFromSale(from, period);
 }
 
 export interface BillingCycleBounds {
